@@ -1,8 +1,8 @@
 # 变更记录
 
-## ORIS-261231.1
+## ORIS-270101
 
-组合发布号：**Project Lexicon Infiniti release-261231.1**
+组合发布号：**Project Lexicon Infiniti release-270101**
 对应后端：**ConWorm v0.1.1**
 
 - 首个公开前端版本：14个静态页面。
