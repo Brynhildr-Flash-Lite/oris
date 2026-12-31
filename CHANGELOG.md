@@ -1,9 +1,9 @@
 # 变更记录
 
-## ORIS-261231
+## ORIS-261231.1
 
-组合发布号：**Project Lexicon Infiniti release-261231**
-对应后端：**ConWarm v0.1.0**
+组合发布号：**Project Lexicon Infiniti release-261231.1**
+对应后端：**ConWorm v0.1.1**
 
 - 首个公开前端版本：14个静态页面。
 - 页面查询统一收口到 `shared/api.js`（33个导出）；页面不持有索引名／查询构造。

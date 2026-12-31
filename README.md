@@ -4,9 +4,9 @@
 > 本仓库**只含前端**。页面通过同源 `/multi-search` 网关读取数据，需要后端服务配合；只部署本仓库不会产生数据。
 
 ## 版本
-- 前端（CalVer）：**ORIS-261231**
-- 组合发布号：**Project Lexicon Infiniti release-261231**
-- 对应后端：**ConWarm v0.1.0**（不在此仓库）
+- 前端（CalVer）：**ORIS-261231.1**
+- 组合发布号：**Project Lexicon Infiniti release-261231.1**
+- 对应后端：**ConWorm v0.1.1**（不在此仓库）
 **0.x不承诺兼容**：在后端0.2提供对外 `/api/v1` 并开始API兼容承诺之前，页面契约与数据结构都可能变化。
 
 ## 目录
