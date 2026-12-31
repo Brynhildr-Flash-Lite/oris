@@ -88,6 +88,7 @@
     font-weight: 700;
     letter-spacing: 1px;
     padding: 19px 0;
+    padding-top: 30px;
   }
   #search-top-box {
     position: absolute;
@@ -195,7 +196,7 @@
     #site-header h1 a { font-size: 85%; }
     /* 同站点移动端：h2{font-size:var(--header-mobile-tagline-font-size)=75%}，
        span 直接继承 h2 字号（::before 的 content 为空、不渲染文字） */
-    #site-header h2 span { font-size: 75%; }
+    #site-header h2 span { font-size: 75%; padding-top: 19px; }
     #search-top-box { top: auto; bottom: 26px; right: 8px; width: auto; }
     #search-top-input { width: 110px; }
     /* 导航共 6 项（含「工具」下拉）：窄屏进一步收紧并保持**单行**
