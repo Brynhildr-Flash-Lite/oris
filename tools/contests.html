@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>征文总览 - ORIS</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="stylesheet" href="/common.css">
+<style>
+  /* 竞赛页私有样式（.chip / .toolbar / .btn / .spinner / .filter-hint / .section-status /
+     .note-bar / .mini-list / .page-content / .nojs-alert 等共享类一律复用 common.css，
+     本页不重复定义） */
+  .page-lede { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+  .empty-state {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: 16px 20px; margin-bottom: 18px;
+  }
+  .empty-state h2 { margin-top: 0; }
+  .empty-state code { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 1px 5px; font-size: 12px; }
+  .config-example {
+    background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 12px 14px; overflow-x: auto; font-size: 12px; line-height: 1.6; color: var(--muted);
+  }
+  .contest-card {
+    position: relative; overflow: hidden;
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: 16px 20px; margin-bottom: 18px;
+    border-color: var(--card-border, var(--border));   /* 配了 accent 就是该竞赛版式的颜色 */
+  }
+  /* 悬浮底图（置底）：默认不可见，悬浮 / 键盘聚焦时渐显；右上最清楚、左下完全透明 */
+  .contest-card > .card-bg {
+    position: absolute; inset: 0; z-index: 0; pointer-events: none;
+    background-repeat: no-repeat; background-size: cover; background-position: top right;   /* 兜底，实际由 imagePos 决定 */
+    opacity: 0; transition: opacity .32s ease;
+    -webkit-mask-image: linear-gradient(to bottom left, #000 0%, rgba(0,0,0,.38) 38%, rgba(0,0,0,0) 80%);
+    mask-image: linear-gradient(to bottom left, #000 0%, rgba(0,0,0,.38) 38%, rgba(0,0,0,0) 80%);
+  }
+  /* 轻微滤镜：叠一层该竞赛版式色，mix-blend-mode 只染色、不改明暗 */
+  .card-bg::after {
+    content: ""; position: absolute; inset: 0;
+    background: var(--card-tint, transparent); opacity: .24; mix-blend-mode: color;
+  }
+  .contest-card.has-image:hover > .card-bg,
+  .contest-card.has-image:focus-within > .card-bg { opacity: .32; }
+  .contest-card > * { position: relative; z-index: 1; }   /* 卡片内容始终压在底图之上 */
+  .contest-card h2 { margin-top: 0; }
+  .contest-card h2 a { color: inherit; text-decoration: none; }
+  .contest-card h2 a:hover { color: var(--accent-bright); text-decoration: underline; }
+  .contest-card .deadline { font-size: 13px; color: var(--mid-fg); margin-bottom: 8px; }
+  .contest-card .summary { font-size: 13px; color: var(--text); margin-bottom: 10px; }
+  .contest-card .summary .quote { font-style: italic; }
+  .phase { font-weight: 700; }
+  .phase-running { color: var(--good-fg); }
+  .phase-upcoming { color: var(--accent-bright); }
+  .phase-ended, .phase-standing { color: var(--muted); }
+  .works-head { font-size: 13px; color: var(--muted); margin: 10px 0 6px; }
+  .works-empty { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body data-page="tools-contests">
+<noscript>
+  <div class="nojs-alert">错误：本页面需要启用JavaScript才能使用（页面头带、导航与页脚均由脚本渲染）。请在浏览器中启用JavaScript后刷新本页。</div>
+</noscript>
+<script src="/vendor/vue.global.prod.js"></script>
+<script src="/shared/shell.js"></script>
+
+<div id="page-app" v-cloak>
+<main>
+  <div class="page-content">
+    <h1>征文总览</h1>
+    <p class="page-lede">此页面用于浏览过去和正在进行的竞赛和活动，以便于持续追踪创作赛事。</p>
+    <div class="section-status" :class="{ error: statusKind === 'error' }" v-html="statusHtml"></div>
+
+    <div class="note-bar" v-if="configWarnings.length">
+      <strong>配置校验</strong>：<span v-for="(w, i) in configWarnings" :key="i">{{ (i ? "；" : "") + w }}</span>
+    </div>
+
+    <!-- 空态：CONTESTS_CONFIG 为空 → 零查询、零倒计时定时器；下面给出可照抄的注释示例 -->
+    <div class="empty-state" v-if="!contests.length">
+      <h2>当前未配置竞赛</h2>
+      <p>当前没有配置任何竞赛：本页不会加载作品清单，也不会启动倒计时。</p>
+      <p>在 <code>shared/contests.js</code> 的 <code>CONTESTS_CONFIG</code> 里填入竞赛后，本页自动生效（竞赛卡片、倒计时、按标签聚合的作品清单随之出现）；竞赛明细页 <code>/contest.html</code> 用的是同一份登记表。</p>
+      <p>字段：<code>id</code> / <code>name</code> / <code>start</code> / <code>end</code> / <code>tags</code> / <code>summary</code>（可选 <code>summaryItalic</code> / <code>sort</code> / <code>accent</code> / <code>image</code> / <code>imagePos</code> / <code>tint</code> / <code>detail</code>；<code>detail</code> 是竞赛明细页的内容块）。下面是一条<strong>注释形式的示例</strong>——全部为占位文本，<strong>不是真实竞赛信息</strong>；照抄后请替换成站内已确认的内容（名称、起止时间、标签一律以站内竞赛页为准）：</p>
+      <pre class="config-example">// const CONTESTS_CONFIG = [
+//   {
+//     id: "example-1",                 // 唯一标识（仅用于列表key）
+//     name: "示例竞赛名称（占位）",      // 卡片标题
+//     start: "2030-01-01",             // 开始日YYYY-MM-DD（北京时间日界）
+//     end: "2030-01-31",               // 结束日YYYY-MM-DD；start / end同时留空 = 常驻（无倒计时）
+//     tags: ["example-tag"],           // 作品标签；第一条用于作品清单的标签过滤
+//     summary: "竞赛摘要（占位）：一句话摘出竞赛主题或规则要点。",
+//     summaryItalic: false,            // 摘要本身是引文时设true（斜体显示）
+//     accent: "#8a7430",               // 可选：该竞赛版式题头色（卡片描边 + 底图滤镜）
+//     image: "/assets/contests/example-1.jpg",   // 可选：悬浮底图（放 /assets/contests/）
+//     imagePos: "top",                 // 可选：底图竖直对齐top（默认）/ center / bottom
+//     tint: "#8a7430",                 // 可选：底图滤镜色，默认同accent
+//     sort: "rating",                  // 可选："rating"（按评分，默认）| "date"（按创建时间）
+//   },
+// ];</pre>
+    </div>
+
+    <template v-if="contests.length">
+      <div class="toolbar">
+        <span class="spinner" v-if="loading" role="status" aria-label="正在加载作品清单"></span>
+      </div>
+
+      <div class="contest-card" v-for="c in contests" :key="c.id"
+           :class="{ 'has-image': c.image }" :style="cardStyle(c)">
+        <!-- 悬浮底图：置底、渐显、半透明；右上清楚、左下完全透明，滤镜叠该竞赛版式色 -->
+        <span class="card-bg" v-if="c.image" aria-hidden="true"
+              :style="{ backgroundImage: 'url(' + c.image + ')', backgroundPosition: c.imagePos + ' right',
+                        '--card-tint': c.tint || 'transparent' }"></span>
+        <h2><a :href="detailHref(c)" :aria-label="'查看竞赛明细：' + c.name">{{ c.name }}</a></h2>
+        <p class="deadline">
+          <span class="phase" :class="'phase-' + c.phase.key">{{ c.phase.label }}</span>
+          <template v-if="c.phase.clock"> · {{ c.phase.clock }}</template>
+          · {{ dateText(c) }}
+        </p>
+        <p class="summary" v-if="c.summary">
+          竞赛摘要：<span :class="{ quote: c.summaryItalic }">{{ c.summary }}</span>
+        </p>
+
+        <div class="works-head">{{ worksHead(c) }}</div>
+        <ul class="mini-list">
+          <li v-for="h in c.works" :key="h.id">
+            <span class="ml-title"><a :href="'/page.html?id=' + encodeURIComponent(h.id)"
+                  :aria-label="'打开作品 ' + (h.title || h.id)">{{ h.title || "(无标题)" }}</a></span>
+            <span class="ml-rating" v-if="h.rating != null">★ {{ fmtRating(h.rating) }}<template v-if="h.rating_votes != null">（{{ h.rating_votes }}）</template></span>
+            <span class="ml-meta">
+              <template v-if="h.author">{{ h.author }} · </template>
+              <template v-if="h.created_at">{{ fmtDate(h.created_at) }}</template>
+            </span>
+          </li>
+          <li class="works-empty" v-if="!c.works.length">{{ worksEmptyText(c) }}</li>
+        </ul>
+      </div>
+    </template>
+  </div>
+</main>
+</div>
+
+<script type="module">
+/* ================================================================
+ * 竞赛（工具页；只读现有索引，零后端改动）
+ *
+ * 请求预算（恒定，绝不随配置线性发散）：
+ *   - CONTESTS_CONFIG 为空：**零查询、零定时器**，只渲染空态（含可照抄的注释示例）；
+ *     仍会 import 一次 SDK（静态模块，不是查询请求）以启用页头快捷搜索，失败只 warn。
+ *   - 有配置：作品清单 = **1 次请求**（shared/api.js 的 getContestWorks()：每个竞赛一条
+ *     子查询，只取存活页 + 该竞赛标签 + 排除竞赛页本身，配置预设排序，每场最多 5 条，
+ *     字段只取卡片要用的那几个）。请求体先过 16k 预检：装不下的竞赛本轮**不查询**，
+ *     状态行写明「只分析了前 N 个竞赛」——绝不静默算窄，也不额外发散请求
+ *     （首屏 ≤ 3 的预算余量留给页头快捷搜索）。
+ *   - 没有重算入口：配置是源码常量、作品清单只算一次；要看最新数据按 F5 重载页面。
+ *   - 视觉层：配了 image 的卡片在鼠标悬浮 / 键盘聚焦时渐显一张置底半透明底图（右上清楚、
+ *     左下完全透明，并叠一层该竞赛版式色的轻微滤镜），描边色取配置的 accent；
+ *     图片是本地静态文件（/assets/contests/），不产生任何额外请求。
+ * 其他约定：
+ *   - 倒计时只在「存在带 start/end 的竞赛」时启动；document.visibilityState !== "visible"
+ *     时停表（visibilitychange 恢复），页面卸载（pagehide / beforeunload）不留空转定时器；
+ *   - 时间一律 YYYY-MM-DD（fmtDate）；阶段（进行中 / 未开始 / 已结束）按北京日界
+ *     beijingToday() 比较判定；倒计时文案不含「今天 / 昨天」这类相对表述；
+ *   - seq 计数器丢弃过期响应（旧结果不得覆盖新结果）；
+ *   - 状态行统一 setStatus(text, kind)，一律 esc()（模板用 v-html 渲染）。
+ * ================================================================ */
+import {
+  loadClient, esc, fmtRating, fmtDate, errReason, localPreviewHint,
+} from "/shared/search.js";
+import { getContestWorks } from "/shared/api.js";
+import { beijingToday } from "/shared/tools.js";
+import {
+  CONTESTS, CONTEST_WARNINGS, contestPhase, rgbaOf,
+} from "/shared/contests.js";
+
+/* ---------- 常量 ---------- */
+const WORK_LIMIT = 5;    // 每个竞赛只列前 5 条（排序取「最好」的几条）
+// 卡片只渲染这些字段（页面私有白名单；rpc 的 content（完整源码原文）等一律不取）
+const WORK_FIELDS = ["id", "title", "rating", "rating_votes", "created_at", "author"];
+const TICK_MS = 60000;   // 倒计时以「天」为单位：1 分钟一跳足够跨过北京日界
+/* ---------- 配置与纯函数：见 /shared/contests.js ----------
+ * CONTESTS_CONFIG / normalizeConfig / contestPhase / rgbaOf 都在那里；本页只负责渲染。
+ * **新增竞赛请改那个文件**（两页共用同一份登记表）。 */
+
+const app = Vue.createApp({
+  data() {
+    const today = beijingToday();
+    // 首帧即带阶段文案（避免 mounted 前空白）：phase 由 tick() 按北京日界持续刷新
+    CONTESTS.forEach((c) => { c.phase = contestPhase(c, today); });
+    return {
+      contests: CONTESTS,
+      configWarnings: CONTEST_WARNINGS,
+      loading: false,
+      statusHtml: "",
+      statusKind: "",
+      client: null,
+      seq: 0,          // 过期响应保护
+      _timer: null,    // 倒计时 ticker：只在需要且页面可见时存在
+    };
+  },
+  computed: {
+    /** 是否需要倒计时 ticker：只有带完整且合法 start / end 的竞赛才需要。 */
+    needsTicker() { return this.contests.some((c) => c.timed); },
+  },
+  methods: {
+    esc, fmtRating, fmtDate,
+    setStatus(text, kind) {
+      // 模板用 v-html 渲染 → 一律转义（文案含服务端错误正文 / 配置内容）
+      this.statusHtml = esc(text);
+      this.statusKind = kind;
+    },
+    /** 起止时间显示（一律 YYYY-MM-DD；常驻 / 缺一项都要说清楚）。 */
+    dateText(c) {
+      if (c.start && c.end) return "起止 " + fmtDate(c.start) + " 至 " + fmtDate(c.end);
+      if (!c.start && !c.end) return "常驻（未设置起止时间，无倒计时）";
+      return "起止时间不完整：" + (c.start || "—") + " 至 " + (c.end || "—") + "（按常驻处理）";
+    },
+    /** 作品清单表头：只报总数，不写标签名与排序口径（标签就是本竞赛标签，排序与上限是页面约定）。 */
+    detailHref(c) { return "/contest.html?id=" + encodeURIComponent(c.id); },
+    /** 卡片描边：配了 accent 就按它上色（压到 80% 透明度），否则用主题边框色。 */
+    cardStyle(c) {
+      return c.accent ? { "--card-border": rgbaOf(c.accent, 0.8) } : null;
+    },
+    worksHead(c) {
+      if (c.total == null) return "作品清单";   // 查询中 / 未配置标签 / 本轮未分析：不写数字
+      return "作品清单 · 共有 " + c.total + " 个页面";
+    },
+    /** 作品清单空态文案：按状态区分（未配置标签 / 索引未收录 / 16k 未覆盖 / 空结果 / 加载中）。 */
+    worksEmptyText(c) {
+      if (c.worksState === "notag") return "未配置标签：不查询作品";
+      if (c.worksState === "missing") return "该竞赛的作品暂不可用（内容尚未收录）";
+      if (c.worksState === "skipped") return "本轮未分析该竞赛（一次分析的竞赛数量有限）";
+      if (c.worksState === "oversize") return "本轮未分析该竞赛（标签过长）";
+      if (c.worksState === "idle") return "等待查询…";
+      return "暂无作品（标签 " + c.workTag + " 下还没有页面）";
+    },
+    /** 1 次请求（shared/api.js 的 getContestWorks）：所有带 workTag 的竞赛各一条子查询，
+     *  同属一次请求；16k 预检、装不下的前缀截断、标签超长的剔除都在 api.js 里，
+     *  本页只把降级情况写进状态行。 */
+    async refreshWorks() {
+      if (!this.client || !this.contests.length || this.loading) return;
+      const my = ++this.seq;   // 过期响应保护：先到先得，旧响应一律丢弃
+      this.loading = true;
+      this.setStatus("加载中…", "searching");
+      try {
+        const items = this.contests.filter((c) => c.workTag);
+        if (!items.length) {
+          this.contests.forEach((c) => {
+            if (!c.workTag) { c.worksState = "notag"; c.works = []; c.total = null; }
+          });
+          this.setStatus("未配置可用标签：本页不发送任何查询（在tags里填入竞赛标签后自动生效）", "");
+          return;
+        }
+        const out = await getContestWorks(items, { fields: WORK_FIELDS, limit: WORK_LIMIT, preflight: true });
+        if (my !== this.seq) return;   // 过期响应：不覆盖新结果
+        out.results.forEach((res) => {
+          const c = res.contest;
+          c.works = res.works;
+          c.worksState = res.state;   // ok / missing / oversize / skipped：与改前同名同义
+          c.total = res.total;
+        });
+        const parts = [];   // 只写降级提示；「已分析 N 个 / 命中 M 条」这类说明性文字不上状态行
+        if (!out.batch.analyzed) parts.push("标签过长：本轮没有可分析的竞赛");
+        if (out.batch.analyzed < items.length) {
+          parts.push("一次分析的竞赛数量有限：本轮只分析了前 " + out.batch.analyzed
+            + " 个竞赛（共 " + items.length + " 个）");
+        }
+        if (out.batch.oversized) {
+          parts.push("另有 " + out.batch.oversized + " 个竞赛因标签过长未分析");
+        }
+        if (out.batch.missing) parts.push(out.batch.missing + " 个竞赛的作品暂不可用（内容尚未收录）");
+        this.setStatus(parts.join(" · "), "");
+      } catch (err) {
+        if (my !== this.seq) return;
+        // 错误文案统一出口（本地预览时给出 Nginx 代理提示）
+        this.setStatus(localPreviewHint(errReason(err)), "error");
+      } finally {
+        if (my === this.seq) this.loading = false;
+      }
+    },
+    /* ---------- 倒计时（只在需要且页面可见时存在） ---------- */
+    tick() {
+      const today = beijingToday();
+      this.contests.forEach((c) => { c.phase = contestPhase(c, today); });
+    },
+    /** 启动条件：存在带 start / end 的竞赛 **且** 页面可见；否则停表（不留空转定时器）。 */
+    ensureTicker() {
+      if (!this.needsTicker || document.visibilityState !== "visible") { this.stopTicker(); return; }
+      this.tick();   // 恢复可见时先补一次，避免停在旧日期
+      if (!this._timer) this._timer = setInterval(() => this.tick(), TICK_MS);
+    },
+    stopTicker() {
+      if (this._timer) { clearInterval(this._timer); this._timer = null; }
+    },
+    onVisibility() {
+      // 后台标签页不空转：不可见即停表；恢复可见由 ensureTicker 继续
+      if (document.visibilityState === "visible") this.ensureTicker();
+      else this.stopTicker();
+    },
+  },
+  mounted() {
+    // visibilitychange 的规范事件目标是 document（MDN：Document: visibilitychange event）
+    document.addEventListener("visibilitychange", this.onVisibility);
+    window.addEventListener("pagehide", this.stopTicker);
+    window.addEventListener("beforeunload", this.stopTicker);   // 卸载不留空转定时器
+    this.ensureTicker();
+  },
+  beforeUnmount() {
+    this.stopTicker();
+    document.removeEventListener("visibilitychange", this.onVisibility);
+    window.removeEventListener("pagehide", this.stopTicker);
+    window.removeEventListener("beforeunload", this.stopTicker);
+  },
+});
+
+const vm = app.mount("#page-app");
+
+(async function init() {
+  // 空配置：**不构造任何查询**（连作品清单都不拼）；仍 import 一次 SDK（静态模块，
+  // 不是查询请求）以启用页头快捷搜索，失败只 warn——空态不依赖它，也不该报错。
+  if (!vm.contests.length) {
+    vm.setStatus("竞赛尚未收录，稍后重试", "");
+    try {
+      const client = await loadClient();
+      window.RPCShell.setClient(client);
+    } catch (err) {
+      console.warn("[contests] 空配置：搜索组件未加载（不影响空态）：", err);
+    }
+    return;
+  }
+  try {
+    const client = await loadClient();
+    vm.client = Vue.markRaw(client);
+    window.RPCShell.setClient(client);
+    vm.refreshWorks();
+  } catch (err) {
+    console.error("[contests] 初始化失败：", err);
+    vm.setStatus("搜索功能加载失败，请刷新页面重试", "error");
+  }
+})();
+</script>
+</body>
+</html>

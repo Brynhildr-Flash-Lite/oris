@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>竞赛明细 - ORIS</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="stylesheet" href="/common.css">
+<style>
+  /* 竞赛明细私有样式（头带 / 导航 / 页脚 / 表格包裹 / 状态行 / 黄条 / 胶囊等一律复用 common.css） */
+  .detail-lede { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+  .meta-row { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; font-size: 13px; color: var(--mid-fg); margin-bottom: 14px; }
+  .meta-row .chip { font-size: 12px; }
+  .detail-card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: 14px 18px; margin-bottom: 16px;
+  }
+  .detail-card h2 { font-size: 115%; color: var(--heading); margin: 0 0 10px; font-weight: 700; }
+  .detail-card .est { color: var(--muted); font-size: 12px; margin: 0 0 8px; }
+  .detail-card ol, .detail-card ul { margin: 0 0 0 1.4em; padding: 0; }
+  .detail-card li { margin-bottom: 6px; font-size: 13px; }
+  .intro-text { font-size: 13px; margin: 0; }
+  .intro-text.quote { font-style: italic; }
+
+  /* 赛程节点 */
+  .schedule { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+  .node { background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; }
+  .node-label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .node-date { display: block; font-size: 15px; color: var(--title); font-weight: 700; }
+  .node-clock { display: block; font-size: 12px; margin-top: 2px; color: var(--mid-fg); }
+  .node.done .node-date { color: var(--muted); font-weight: 400; }
+  .node.now { border-color: var(--accent-bright); }
+  .node.now .node-clock { color: var(--accent-bright); }
+
+  /* 奖项 */
+  /* 奖项设置：散文行照常做列表项；从表格抄来的行（用 | 分隔单元格）排成「标签 + 内容」的行 */
+  .prize-list li { margin-bottom: 6px; font-size: 13px; }
+  .prize-list li.row { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; }
+  .prize-label { flex: none; min-width: 4.5em; color: var(--mid-fg); font-size: 12px; }
+  .prize-cell { font-size: 13px; }
+  .prize-cell + .prize-cell { color: var(--mid-fg); }
+  .award { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; font-size: 13px; margin-bottom: 6px; }
+  .award-place { flex: none; min-width: 4.5em; color: var(--mid-fg); font-size: 12px; }
+  .award-title a { color: var(--heading); text-decoration: none; }
+  .award-title a:hover { color: var(--accent-bright); text-decoration: underline; }
+  .award-meta { color: var(--muted); font-size: 12px; }
+
+  /* 作品列表 */
+  .works-head { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .works-head .count { font-size: 13px; color: var(--mid-fg); }
+  .works-head label { font-size: 13px; color: var(--mid-fg); }
+  .works-head select {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 3px 6px; font-size: 13px;
+  }
+  .work-row { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: baseline; padding: 7px 0; border-top: 1px solid var(--border); }
+  .work-row:first-of-type { border-top: none; }
+  .work-title { font-size: 14px; flex: 1 1 320px; min-width: 0; }
+  .work-title a { color: var(--heading); text-decoration: none; }
+  .work-title a:hover { color: var(--accent-bright); text-decoration: underline; }
+  .work-meta { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .work-rank { flex: none; width: 2.4em; color: var(--muted); font-size: 12px; text-align: right; }
+  .empty-line { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body data-page="contest">
+<noscript>
+  <div class="nojs-alert">错误：本页面需要启用JavaScript才能使用（页面头带、导航与页脚均由脚本渲染）。请在浏览器中启用JavaScript后刷新本页。</div>
+</noscript>
+<script src="/vendor/vue.global.prod.js"></script>
+<script src="/shared/shell.js"></script>
+
+<div id="page-app" v-cloak>
+<main>
+  <div class="page-content">
+
+    <!-- 引导态：没带id或id不认识 -->
+    <template v-if="!contest">
+      <h1>竞赛明细</h1>
+      <p class="detail-lede">点击竞赛查看赛程节点、竞赛规则、奖项设置与全部参赛作品。</p>
+      <div class="detail-card">
+        <h2>全部竞赛</h2>
+        <ul>
+          <li v-for="c in contests" :key="c.id">
+            <a :href="detailHref(c)">{{ c.name }}</a>
+            <span class="work-meta"> · {{ phaseText(c) }}</span>
+          </li>
+        </ul>
+      </div>
+    </template>
+
+    <!-- 明细态 -->
+    <template v-else>
+      <h1>{{ contest.name }}</h1>
+      <p class="detail-lede">{{ lede }}</p>
+      <div class="meta-row">
+        <span v-if="contest.workTag">统计标签
+          <a class="chip" :href="'/?tag=' + encodeURIComponent(contest.workTag)"
+             :aria-label="'按标签 ' + contest.workTag + ' 回到首页搜索'"
+             @click="rememberTag(contest.workTag)">{{ contest.workTag }}</a>
+        </span>
+        <span v-if="contest.detail.theme">主题：{{ contest.detail.theme }}</span>
+        <span v-if="contest.detail.type">投稿类型：{{ contest.detail.type }}</span>
+        <a v-if="contestPageId" :href="'/page.html?id=' + encodeURIComponent(contestPageId)"
+           :aria-label="'查看这个竞赛页的页面明细'" title="这个竞赛页在索引里的原始数据（评分 / 修订 / 投票）">竞赛页明细 ›</a>
+      </div>
+
+      <div class="section-status" :class="{ error: statusKind === 'error' }" v-html="statusHtml"></div>
+
+      <div class="detail-card">
+        <h2>赛程节点</h2>
+        <ul class="schedule">
+          <li v-for="n in schedule" :key="n.label" class="node" :class="{ done: n.state === 'passed', now: n.state === 'now' }">
+            <span class="node-label">{{ n.label }}</span>
+            <span class="node-date">{{ n.date }}</span>
+            <span class="node-clock">{{ n.clock }}</span>
+          </li>
+        </ul>
+      </div>
+
+      <div class="detail-card" v-if="contest.detail.intro">
+        <h2>竞赛导语</h2>
+        <p class="intro-text" :class="{ quote: contest.detail.introItalic }">{{ contest.detail.intro }}</p>
+      </div>
+
+      <div class="detail-card" v-if="contest.detail.rules.length">
+        <h2>竞赛规则</h2>
+        <ol><li v-for="(r, i) in contest.detail.rules" :key="i">{{ r }}</li></ol>
+      </div>
+
+      <div class="detail-card" v-if="contest.detail.prizes.length">
+        <h2>奖项设置</h2>
+        <ul class="prize-list">
+          <li v-for="(p, i) in contest.detail.prizes" :key="i" :class="{ row: prizeCells(p).length > 1 }">
+            <template v-if="prizeCells(p).length > 1">
+              <span class="prize-label">{{ prizeCells(p)[0] }}</span>
+              <span v-for="(cell, j) in prizeCells(p).slice(1)" :key="j" class="prize-cell">{{ cell }}</span>
+            </template>
+            <template v-else>{{ p }}</template>
+          </li>
+        </ul>
+      </div>
+
+      <div class="detail-card" v-if="contest.detail.awards.length">
+        <h2>获奖作品</h2>
+        <div class="award" v-for="(a, i) in contest.detail.awards" :key="i">
+          <span class="award-place">{{ a.place }}</span>   <!-- 名次列定宽：没有名次的奖项（如成就奖）留空，标题仍与同列对齐 -->
+          <span class="award-title">
+            <a v-if="awardHref(a)" :href="awardHref(a)">{{ a.title }}</a>
+            <template v-else>{{ a.title }}</template>
+          </span>
+          <span class="award-meta" v-if="a.authors && a.authors.length">{{ a.authors.join("、") }}</span>
+          <span class="award-meta" v-if="a.rating || a.votes">{{ [a.rating, a.votes].filter(Boolean).join(" · ") }}</span>
+        </div>
+      </div>
+
+      <div class="detail-card" v-if="contest.detail.notes.length">
+        <h2>其他细则</h2>
+        <ul><li v-for="(n, i) in contest.detail.notes" :key="i">{{ n }}</li></ul>
+      </div>
+
+      <div class="detail-card">
+        <h2>全部参赛作品</h2>
+        <div class="works-head">
+          <span class="count">{{ worksHead }}</span>
+          <label>排序
+            <select v-model="sortKey" aria-label="作品排序方式">
+              <option value="rating">按评分</option>
+              <option value="date">按发布时间</option>
+              <option value="random">随机</option>
+            </select>
+          </label>
+        </div>
+        <div v-if="displayWorks.length">
+          <div class="work-row" v-for="(w, i) in displayWorks" :key="w.id">
+            <span class="work-rank">{{ sortKey === "random" ? "" : i + 1 }}</span>
+            <span class="work-title"><a :href="'/page.html?id=' + encodeURIComponent(w.id)">{{ w.title || "(无标题)" }}</a></span>
+            <span class="work-meta" v-if="w.author">{{ w.author }}</span>
+            <span class="work-meta" v-if="w.rating != null">★ {{ fmtRating(w.rating) }}<template v-if="w.rating_votes != null">（{{ w.rating_votes }}）</template></span>
+            <span class="work-meta" v-if="w.created_at">{{ fmtDate(w.created_at) }}</span>
+          </div>
+        </div>
+        <p class="empty-line" v-else>{{ worksEmpty }}</p>
+      </div>
+    </template>
+  </div>
+</main>
+</div>
+
+<script type="module">
+/* ================================================================
+ * 竞赛明细（/contest.html?id=<竞赛页 slug>；只读现有索引，零后端改动）
+ *
+ * 数据来源两块：
+ *   · 静态：/shared/contests.js 的 CONTESTS（名称 / 起止 / 标签 / 摘要 + detail：
+ *     导语 / 规则 / 奖项 / 其他细则）——新增竞赛只改那个文件；
+ *   · 动态：**1 次请求**（shared/api.js 的 getContestWorks()，两条子查询同属一次请求）：
+ *     ① 作品：只取存活页 + 该竞赛标签 + 排除竞赛页本身，预设评分排序，单场最多 200 条，字段白名单；
+ *     ② 竞赛页本身：同条件但只要那一条，取它的 pageId —— 页头的「竞赛页明细 ›」链接就用它，
+ *        拿不到就不显示（不影响作品清单）。
+ *     排序切换（评分 / 发布时间 / 随机）是纯客户端，**0 请求**；随机排序的种子在每次选中「随机」时重掷。
+ * 其他约定：
+ *   - 没带 ?id= 或 id 不认识 → 引导态列出全部竞赛（0 请求）；
+ *   - 赛程节点**精确到秒**（登记表里 `YYYY-MM-DD HH:MM`，分钟为 59 的按 59 秒算），
+ *     倒计**每秒一跳、一路读到秒**；三个时刻都已过去的竞赛统一写「已截止」（不报「已过 N 天 N 小时」，
+ *     也不再跳表）；其余日期一律 YYYY-MM-DD（fmtDate）；
+ *   - 状态行只在降级时出现（索引未收录 / 请求失败），一律 esc()；
+ *   - 卡片配色沿用主题色（登记表的 accent 在本页未启用）。
+ * ================================================================ */
+import {
+  loadClient, esc, fmtRating, fmtDate, errReason, localPreviewHint,
+} from "/shared/search.js";
+import { getContestWorks } from "/shared/api.js";
+import { beijingToday } from "/shared/tools.js";
+import { CONTESTS, contestById, contestPhase } from "/shared/contests.js";
+
+const WORK_FIELDS = ["id", "title", "rating", "rating_votes", "created_at", "author"];
+
+const app = Vue.createApp({
+  data() {
+    const today = beijingToday();
+    const id = new URLSearchParams(window.location.search).get("id") || "";
+    const contest = contestById(id);
+    if (contest) contest.phase = contestPhase(contest, today);
+    return {
+      contests: CONTESTS,
+      contest,
+      today,
+      works: [],
+      contestPageId: "",   // 竞赛页本身的 pageId（取自同一次请求的第二条子查询）
+      total: null,
+      loading: false,
+      sortKey: "rating",
+      shuffleSeed: 0,   // 随机排序的种子：每次选中「随机」时 +1（列表顺序随之重掷）
+      nowTick: 0,        // 每秒 +1：驱动赛程读秒倒计与当前节点高亮
+      statusHtml: "",
+      statusKind: "",
+      client: null,
+      seq: 0,
+      _timer: null,
+    };
+  },
+  computed: {
+    /* 页头一句话：汇总本场竞赛的作品，并点出本页提供什么。 */
+    lede() {
+      const c = this.contest;
+      if (!c) return "";
+      const tag = c.workTag ? "「" + c.workTag + "」标签下的" : "";
+      return "汇总" + tag + "参赛作品：赛程节点、竞赛规则、获奖名单与全部作品。";
+    },
+    /* 赛程节点：投稿开放 / 投稿截止 / 计票截止。时间精确到秒（登记表 `YYYY-MM-DD HH:MM`，分钟为59的按59秒计；只写到日的只显示日期）；倒计一路读到秒，离现在最近的未来节点高亮（.node.now）。 */
+    schedule() {
+      void this.nowTick;                       // 每秒重算一次（tick 递增该计数）
+      const c = this.contest;
+      if (!c) return [];
+      const open = c.detail.submitOpen || (c.start ? c.start + " 00:00:00" : "");
+      const close = c.detail.submitClose || (c.end ? c.end + " 23:59:59" : "");
+      const vote = c.detail.voteClose || (c.end ? c.end + " 23:59:59" : "");
+      const nodes = [
+        { label: "投稿开放", raw: open },
+        { label: "投稿截止", raw: close },
+        { label: "计票截止", raw: vote },
+      ].filter((n) => n.raw);
+      const now = Date.now();
+      const rows = nodes.map((n) => {
+        const at = beijingStampMs(n.raw);
+        const withTime = n.raw.length > 10;     // 只精确到日的节点不编造时间
+        return {
+          label: n.label,
+          date: withTime ? n.raw.slice(0, 19) : n.raw.slice(0, 10),
+          at,
+          state: "todo",
+          clock: "",
+        };
+      });
+      const nextIdx = rows.findIndex((r) => r.at != null && r.at >= now);
+      const allPassed = rows.length > 0 && rows.every((r) => r.at != null && r.at < now);
+      rows.forEach((r, i) => {
+        if (r.at == null) return;
+        if (r.at < now) {
+          r.state = "passed";
+          // 三个时刻都过去了 = 这场竞赛已经结束：不再报「已过 N 天 N 小时」，直接写已截止
+          r.clock = allPassed ? "已截止" : elapsedText(now - r.at);
+        } else {
+          r.state = i === nextIdx ? "now" : "todo";
+          r.clock = remainText(r.at - now);
+        }
+      });
+      return rows;
+    },
+    /* 还有没有未到的赛程节点：决定要不要每秒读秒（三个时刻都过去了就停表）。 */
+    hasUpcoming() {
+      void this.nowTick;
+      return this.schedule.some((n) => n.state !== "passed");
+    },
+    /* 作品排序（评分/发布时间/随机）。 */
+    displayWorks() {
+      const rows = [...this.works];
+      if (this.sortKey === "date") {
+        rows.sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")));
+      } else if (this.sortKey === "random") {
+        rows.sort((a, b) => this.randKey(a.id) - this.randKey(b.id));
+      }
+      return rows;
+    },
+    worksHead() {
+      if (this.total == null) return "加载中…";
+      const n = this.total;
+      let s = "共" + n + "篇作品";
+      if (this.works.length < n) s += "（本次列出前" + this.works.length + "篇）";
+      return s;
+    },
+    worksEmpty() {
+      if (this.loading) return "加载中…";
+      if (this.statusKind === "error") return "";
+      if (!this.contest || !this.contest.workTag) return "本场竞赛没有登记作品标签，无法汇总作品。";
+      return "暂无作品：还没有带「" + this.contest.workTag + "」标签的存活页面。";
+    },
+  },
+  watch: {
+    /* 选中「随机」时重掷种子：列表随之换序（0请求；切走再选回来重掷）。 */
+    sortKey(v) { if (v === "random") this.reshuffle(); },
+  },
+  methods: {
+    esc, fmtRating, fmtDate,
+    setStatus(text, kind) {
+      this.statusHtml = esc(text);
+      this.statusKind = kind;
+    },
+    detailHref(c) { return "/contest.html?id=" + encodeURIComponent(c.id); },
+    rememberTag(tag) {
+      try { sessionStorage.setItem("rpc-search.tag", tag); } catch (_) {}
+    },
+    phaseText(c) {
+      const p = contestPhase(c, this.today);
+      return p.label + (p.clock && p.clock !== "无倒计时" ? " · " + p.clock : "");
+    },
+    /* 每行一个稳定但随seed变化的伪随机键（同一次渲染内稳定，避免抖动）。 */
+    randKey(id) {
+      const s = String(id) + "#" + this.shuffleSeed;
+      let h = 2166136261;
+      for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+      return (h >>> 0);
+    },
+    reshuffle() { this.shuffleSeed = (this.shuffleSeed + 1) % 100000; },
+    /* ---------- 赛程倒计（**每秒一跳**；页面不可见时停表，不留空转定时器） ---------- */
+    tick() { this.nowTick++; },
+    ensureTicker() {
+      if (document.visibilityState !== "visible") { this.stopTicker(); return; }
+      if (!this.hasUpcoming) { this.stopTicker(); return; }   // 已截止的竞赛不可读秒
+      if (this._timer) return;
+      this._timer = setInterval(() => this.tick(), 1000);
+    },
+    stopTicker() { if (this._timer) { clearInterval(this._timer); this._timer = null; } },
+    /* 奖项设置里的行：从站上表格抄来的条目用「 | 」分隔单元格（散文行只有一个单元格）。 */
+    prizeCells(p) {
+      return String(p).split("|").map((s) => s.trim()).filter(Boolean);
+    },
+    /* 奖项作品 → 页面明细链接：按标题在**已取回的作品**里找（0 请求；找不到就只显示标题）。 */
+    awardHref(a) {
+      const t = String(a.title || "").trim();
+      if (!t) return "";
+      const hit = this.works.find((w) => String(w.title || "").trim() === t);
+      return hit ? "/page.html?id=" + encodeURIComponent(hit.id) : "";
+    },
+    /* 1 次请求（getContestWorks）：1.本场竞赛的全部作品；2.竞赛页**本身**（拿它的pageId，好让页头挂一个通往页面明细的链接）。第二条不是额外请求——同一次请求里多一条子查询而已；它同样失败也不会影响作品清单（拿不到就不显示那个链接）。 */
+    async loadWorks() {
+      if (!this.client || !this.contest || this.loading) return;
+      const my = ++this.seq;
+      this.loading = true;
+      this.setStatus("", "");
+      try {
+        const out = await getContestWorks(this.contest, { fields: WORK_FIELDS, sort: "rating", hub: true });
+        if (my !== this.seq) return;
+        const res = out.results[0];
+        if (res.state === "missing") {   // 缺失索引：优雅降级（内容尚未收录）
+          this.works = [];
+          this.total = 0;
+          this.setStatus("该竞赛的作品暂不可用（内容尚未收录）", "error");
+          return;
+        }
+        this.contestPageId = res.contestPageId;
+        this.works = res.works;
+        this.total = res.total;
+      } catch (err) {
+        if (my !== this.seq) return;
+        console.error("[contest]作品清单加载失败：", err);
+        this.works = [];
+        this.total = null;
+        this.setStatus(localPreviewHint(errReason(err)), "error");
+      } finally {
+        if (my === this.seq) this.loading = false;
+      }
+    },
+  },
+});
+
+/** 赛程时间一律按**北京时间**解析：`YYYY-MM-DD HH:MM[:SS]` 或 `YYYY-MM-DD`（整天）→ 毫秒。 */
+function beijingStampMs(raw) {
+  const s = String(raw).trim();
+  if (!s) return null;
+  const iso = s.length > 10 ? s.replace(" ", "T") + "+08:00" : s + "T00:00:00+08:00";
+  const t = Date.parse(iso);
+  return Number.isNaN(t) ? null : t;
+}
+
+/** 倒计（未来节点）：**一路读到秒**——"还有 60 天 6 小时 12 分 33 秒"。 */
+function remainText(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const d = Math.floor(total / 86400);
+  const h = Math.floor((total % 86400) / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const parts = [];
+  if (d > 0) parts.push(d + " 天");
+  if (d > 0 || h > 0) parts.push(h + " 小时");
+  if (d > 0 || h > 0 || m > 0) parts.push(m + " 分");
+  parts.push(s + " 秒");
+  return "还有" + parts.join(" ");
+}
+
+/* 已过时长（仍在进行中的竞赛，看已经走过多远）：只到天/小时，不读秒。 */
+function elapsedText(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const d = Math.floor(total / 86400);
+  const h = Math.floor((total % 86400) / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  if (d > 0) return "已过 " + d + " 天 " + h + " 小时";
+  if (h > 0) return "已过 " + h + " 小时 " + m + " 分";
+  return "已过 " + m + " 分";
+}
+
+const vm = app.mount("#page-app");
+
+/* 浏览器标题用**竞赛名**（与页面明细/用户明细同约定）；引导态保留静态标题。 */
+if (vm.contest) document.title = vm.contest.name + " - ORIS";
+
+(async function init() {
+  try {
+    const client = await loadClient();
+    vm.client = Vue.markRaw(client);
+    window.RPCShell.setClient(client);
+    if (vm.contest) vm.loadWorks();
+    document.addEventListener("visibilitychange", () => vm.ensureTicker());
+    window.addEventListener("pagehide", () => vm.stopTicker());
+    window.addEventListener("beforeunload", () => vm.stopTicker());
+    vm.ensureTicker();
+  } catch (err) {
+    console.warn("[contest] 快捷搜索不可用：", err);
+    if (vm.contest) vm.setStatus("搜索功能加载失败，请刷新页面重试", "error");
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>统计 - ORIS</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="stylesheet" href="/common.css">
+<style>
+  /* 统计页私有样式：可排序表头。卡片 / 标签云 / 数据表 / 分页等共享类一律复用 common.css */
+  .rank-table th .th-btn { font: inherit; color: inherit; background: none; border: none; padding: 0; cursor: pointer; }
+  .rank-table th .th-btn:hover { color: var(--accent-bright); }
+  /* 箭头占**定宽槽位**且始终渲染：选中与否按钮尺寸不变 */
+  .rank-table .th-arrow { display: inline-block; width: 1em; margin-left: 4px; font-size: 10px; color: var(--accent-bright); text-align: center; }
+  .rank-table .rank-no { color: var(--muted); font-weight: 700; }
+</style>
+</head>
+<body data-page="stats">
+<noscript>
+  <div class="nojs-alert">错误：本页面需要启用JavaScript才能使用（页面头带、导航与页脚均由脚本渲染）。请在浏览器中启用JavaScript后刷新本页。</div>
+</noscript>
+<script src="/vendor/vue.global.prod.js"></script>
+<script src="/shared/shell.js"></script>
+
+<div id="page-app" v-cloak>
+<main>
+  <div class="page-content">
+    <h1>统计</h1>
+    <div class="section-status" :class="{ error: statusKind === 'error' }" v-html="statusHtml"></div>
+
+    <div class="stat-grid">
+      <div v-for="c in cards" :key="c.label" class="stat-card">
+        <div class="stat-value">{{ c.value }}</div>
+        <div class="stat-label">{{ c.label }}</div>
+      </div>
+    </div>
+
+    <div class="tab-bar" role="tablist">
+      <button v-for="t in TABS" :key="t.key" type="button" role="tab" :aria-selected="tab === t.key"
+              :class="{ active: tab === t.key }" @click="switchTab(t.key)">{{ t.label }}</button>
+    </div>
+
+    <!-- 页面榜：点表头换排序（数据都在本地，0 请求） -->
+    <template v-if="tab === 'pages'">
+      <div class="page-table-wrap">
+        <table class="data-table fixed rank-table" style="min-width:760px">
+          <thead>
+            <tr>
+              <th class="num" style="width:5%">#</th>
+              <th style="width:30%">标题</th>
+              <th class="num" style="width:11%" :aria-sort="ariaSort(pageSort === 'rating', pageDir)">
+                <button type="button" class="th-btn" @click="sortBy('page', 'rating')">评分<span class="th-arrow">{{ pageSort === 'rating' ? (pageDir === 'desc' ? '▼' : '▲') : "" }}</span></button>
+              </th>
+              <th class="num" style="width:11%" :aria-sort="ariaSort(pageSort === 'rating_votes', pageDir)">
+                <button type="button" class="th-btn" @click="sortBy('page', 'rating_votes')">评分人数<span class="th-arrow">{{ pageSort === 'rating_votes' ? (pageDir === 'desc' ? '▼' : '▲') : "" }}</span></button>
+              </th>
+              <th style="width:15%">作者</th>
+              <th style="width:14%" :aria-sort="ariaSort(pageSort === 'created_at', pageDir)">
+                <button type="button" class="th-btn" @click="sortBy('page', 'created_at')">创建日期<span class="th-arrow">{{ pageSort === 'created_at' ? (pageDir === 'desc' ? '▼' : '▲') : "" }}</span></button>
+              </th>
+              <th style="width:14%" :aria-sort="ariaSort(pageSort === 'updated_at', pageDir)">
+                <button type="button" class="th-btn" @click="sortBy('page', 'updated_at')">最后编辑<span class="th-arrow">{{ pageSort === 'updated_at' ? (pageDir === 'desc' ? '▼' : '▲') : "" }}</span></button>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(h, i) in pageRows" :key="h.id">
+              <td class="num rank-no">{{ (listPage - 1) * PAGE_SIZE + i + 1 }}</td>
+              <td class="clip" :title="h.title || String(h.id)"><a :href="'/page.html?id=' + encodeURIComponent(h.id)">{{ h.title || h.id }}</a></td>
+              <td class="num">{{ h.rating == null ? "—" : fmtRating(h.rating) }}</td>
+              <td class="num">{{ h.rating_votes == null ? "—" : h.rating_votes }}</td>
+              <td class="clip" :title="h.author || ''"><a v-if="h.created_by_id != null && h.created_by_id !== ''" :href="'/user.html?id=' + encodeURIComponent(h.created_by_id)" title="查看用户明细">{{ h.author || h.created_by_id }}</a><a v-else-if="h.author" :href="'/?author=' + encodeURIComponent(h.author)" title="按此作者筛选">{{ h.author }}</a><template v-else>—</template></td>
+              <td>{{ fmtDate(h.created_at) }}</td>
+              <td>{{ fmtDate(h.updated_at) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </template>
+
+    <!-- 作者榜：作品数 = 收录页面数；均分 / 总分按票数加权（与用户明细同口径） -->
+    <template v-else-if="tab === 'authors'">
+      <div class="page-table-wrap">
+        <table class="data-table fixed rank-table" style="min-width:480px">
+          <thead>
+            <tr>
+              <th class="num" style="width:8%">#</th>
+              <th style="width:44%">作者</th>
+              <th class="num" style="width:16%" :aria-sort="ariaSort(authorSort === 'count', authorDir)">
+                <button type="button" class="th-btn" @click="sortBy('author', 'count')">作品数<span class="th-arrow">{{ authorSort === 'count' ? (authorDir === 'desc' ? '▼' : '▲') : "" }}</span></button>
+              </th>
+              <th class="num" style="width:16%" :aria-sort="ariaSort(authorSort === 'avg', authorDir)">
+                <button type="button" class="th-btn" @click="sortBy('author', 'avg')">均分<span class="th-arrow">{{ authorSort === 'avg' ? (authorDir === 'desc' ? '▼' : '▲') : "" }}</span></button>
+              </th>
+              <th class="num" style="width:16%" :aria-sort="ariaSort(authorSort === 'score', authorDir)">
+                <button type="button" class="th-btn" @click="sortBy('author', 'score')">总分<span class="th-arrow">{{ authorSort === 'score' ? (authorDir === 'desc' ? '▼' : '▲') : "" }}</span></button>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(a, i) in authorRows" :key="a.key">
+              <td class="num rank-no">{{ (listPage - 1) * PAGE_SIZE + i + 1 }}</td>
+              <td class="clip" :title="a.name"><a v-if="a.id" :href="'/user.html?id=' + encodeURIComponent(a.id)" title="查看用户明细">{{ a.name }}</a><a v-else :href="'/?author=' + encodeURIComponent(a.name)" title="按此作者筛选">{{ a.name }}</a></td>
+              <td class="num">{{ a.count }}</td>
+              <td class="num">{{ a.avg == null ? "—" : fmtRating(a.avg) }}</td>
+              <td class="num">{{ Math.round(a.score) }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </template>
+
+    <!-- 热门标签 -->
+    <div v-else class="tag-cloud">
+      <a v-for="[tag, count] in tagCloud" :key="tag" :href="'/?tag=' + encodeURIComponent(tag)"
+         :title="'在搜索页按此标签筛选（' + count + ' 页）'" @click="rememberTag(tag)">{{ tag }}（{{ count }}）</a>
+    </div>
+
+    <div class="pager-row" v-if="tab !== 'tags' && listPages > 1">
+      <button class="btn ghost small" :disabled="listPage <= 1" aria-label="上一页" @click="listPage--">上一页</button>
+      <span>第 {{ listPage }} / {{ listPages }} 页</span>
+      <button class="btn ghost small" :disabled="listPage >= listPages" aria-label="下一页" @click="listPage++">下一页</button>
+    </div>
+  </div>
+</main>
+</div>
+
+<script type="module">
+/* ================================================================
+ * 站点统计
+ *
+ * 数据来源：**一次全库扫描**（shared/api.js 的 scanPages()，只取榜单与统计需要的轻字段），
+ * 其余全部客户端聚合——切 tab / 翻页 / 点表头换排序都是 0 请求。
+ *   · 指标卡：收录页面 / 作者 / 标签 / 有评分页面（全部由扫描结果算出，精确）
+ *   · 页面榜：评分 / 评分人数 / 创建日期 / 最后编辑 四列可点排序（默认评分降序）
+ *   · 作者榜：**按 user_id 归并**（缺 id 才按名字），作者名一律链到用户明细（/user.html?id=…）；
+ *     作品数 = 收录页面数；**均分 / 总分按票数加权**（Σ(rating×rating_votes)
+ *     / Σ(rating_votes)，与用户明细「加权平均分」同口径；无票时退回未加权均值）
+ *   · 热门标签：前 30（全量标签频数在「标签偏好」工具页）
+ * 扫描没拉全时在图注位置写明「数据可能不完整：<原因>」（口径：禁止静默算窄）。
+ * 统计只含存活页面；热门标签跳 /?tag=（首页兼容入口 + sessionStorage 兜底）。
+ * ================================================================ */
+import {
+  loadClient, esc, fmtRating, fmtDate, errReason, localPreviewHint,
+} from "/shared/search.js";
+import { scanPages } from "/shared/api.js";
+import { beijingDay } from "/shared/tools.js";
+
+const PAGE_SIZE = 20;
+const TAG_LIMIT = 30;
+const TABS = [
+  { key: "pages", label: "页面" },
+  { key: "authors", label: "作者" },
+  { key: "tags", label: "标签" },
+];
+const SCAN_FIELDS = ["id", "title", "created_at", "updated_at", "tags", "rating", "rating_votes", "author", "created_by_id"];
+
+/** 排序键取值：缺失值一律排在最后（降序时视为 -Infinity，升序时视为 +Infinity） */
+function sortValue(v, dir) {
+  if (v == null || v === "") return dir === "asc" ? Infinity : -Infinity;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : String(v);
+}
+
+const app = Vue.createApp({
+  data() {
+    return {
+      TABS,
+      PAGE_SIZE,
+      tab: "pages",
+      cards: [],
+      docs: [],
+      scanNote: "",
+      pageSort: "rating",
+      pageDir: "desc",
+      authorSort: "score",
+      authorDir: "desc",
+      listPage: 1,
+      statusHtml: "加载中…",
+      statusKind: "",
+    };
+  },
+  computed: {
+    /** 扫描未拉全时的提示（正常为空） */
+    scanWarn() {
+      return this.scanNote ? "数据可能不完整：" + this.scanNote : "";
+    },
+    /** 作者聚合：作品数 / 票数加权均分 / 加权总分。
+     *  **按 user_id 归并**（同一作者显示名变化不会拆成两行），只有缺 id 时才按名字归并。 */
+    allAuthors() {
+      const map = new Map();
+      for (const d of this.docs) {
+        const id = d.created_by_id != null && d.created_by_id !== "" ? String(d.created_by_id) : "";
+        const name = d.author || "匿名";
+        const key = id || "name:" + name;
+        let a = map.get(key);
+        if (!a) { a = { key, id, name, count: 0, votes: 0, score: 0, sum: 0, rated: 0 }; map.set(key, a); }
+        a.count += 1;
+        if (d.rating != null) { a.rated += 1; a.sum += Number(d.rating) || 0; }
+        const votes = Number(d.rating_votes) || 0;
+        if (votes > 0 && d.rating != null) { a.votes += votes; a.score += votes * (Number(d.rating) || 0); }
+      }
+      for (const a of map.values()) {
+        a.avg = a.votes > 0 ? a.score / a.votes : (a.rated > 0 ? a.sum / a.rated : null);
+        a.score = Math.round(a.score);
+      }
+      return [...map.values()];
+    },
+    /** 标签频数（由扫描结果聚合，精确、不受面元上限影响） */
+    allTags() {
+      const counts = new Map();
+      for (const d of this.docs) for (const t of (d.tags || [])) counts.set(t, (counts.get(t) || 0) + 1);
+      return [...counts.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
+    },
+    tagCloud() { return this.allTags.slice(0, TAG_LIMIT); },
+    pageSorted() {
+      const key = this.pageSort, dir = this.pageDir;
+      // 日期列（创建 / 最后编辑）一律按**北京日**比较（与表格里显示的日期同口径，
+      // 避免同一天被 UTC 切成两天）；其余列直接取值
+      const isDate = key === "created_at" || key === "updated_at";
+      const pick = (row) => (isDate ? beijingDay(row[key]) : row[key]);
+      return [...this.docs].sort((a, b) => {
+        const x = sortValue(pick(a), dir);
+        const y = sortValue(pick(b), dir);
+        if (x === y) return String(a.id).localeCompare(String(b.id));
+        return dir === "asc" ? (x > y ? 1 : -1) : (x < y ? 1 : -1);
+      });
+    },
+    authorSorted() {
+      const key = this.authorSort, dir = this.authorDir;
+      return [...this.allAuthors].sort((a, b) => {
+        const x = sortValue(a[key], dir), y = sortValue(b[key], dir);
+        if (x === y) return String(a.key).localeCompare(String(b.key));
+        return dir === "asc" ? (x > y ? 1 : -1) : (x < y ? 1 : -1);
+      });
+    },
+    listTotal() { return this.tab === "authors" ? this.authorSorted.length : this.pageSorted.length; },
+    listPages() { return Math.max(1, Math.ceil(this.listTotal / PAGE_SIZE)); },
+    pageRows() { const p = Math.min(this.listPage, this.listPages); return this.pageSorted.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE); },
+    authorRows() { const p = Math.min(this.listPage, this.listPages); return this.authorSorted.slice((p - 1) * PAGE_SIZE, p * PAGE_SIZE); },
+  },
+  methods: {
+    esc, fmtRating, fmtDate,
+    ariaSort(active, dir) { return active ? (dir === "asc" ? "ascending" : "descending") : "none"; },
+    switchTab(key) { this.tab = key; this.listPage = 1; },
+    /** 点同一列换方向，换列则回到降序（榜单默认看最高的） */
+    sortBy(group, key) {
+      if (group === "page") {
+        if (this.pageSort === key) this.pageDir = this.pageDir === "desc" ? "asc" : "desc";
+        else { this.pageSort = key; this.pageDir = "desc"; }
+      } else {
+        if (this.authorSort === key) this.authorDir = this.authorDir === "desc" ? "asc" : "desc";
+        else { this.authorSort = key; this.authorDir = "desc"; }
+      }
+      this.listPage = 1;
+    },
+    rememberTag(tag) {
+      // 兜底：?tag= 参数被重定向 / 代理剥掉时首页从 sessionStorage 恢复
+      try { sessionStorage.setItem("rpc-search.tag", tag); } catch (_) {}
+    },
+    async load() {
+      this.statusHtml = "加载中…";
+      this.statusKind = "";
+      try {
+        const scan = await scanPages({ fields: SCAN_FIELDS });
+        this.docs = scan.docs || [];
+        this.scanNote = scan.complete ? "" : (scan.note || "仅统计到部分内容");
+        const tags = new Set();
+        const authors = new Set();
+        let rated = 0;
+        for (const d of this.docs) {
+          (d.tags || []).forEach((t) => tags.add(t));
+          authors.add(d.created_by_id != null && d.created_by_id !== "" ? "id:" + d.created_by_id : "name:" + (d.author || "匿名"));
+          if (d.rating != null && Number(d.rating) >= 1) rated += 1;
+        }
+        this.cards = [
+          { value: String(this.docs.length), label: "收录页面" },
+          { value: String(authors.size), label: "作者" },
+          { value: String(tags.size), label: "标签" },
+          { value: String(rated), label: "有评分页面" },
+        ];
+        this.statusHtml = this.scanWarn ? esc(this.scanWarn) : "";
+        this.statusKind = this.scanWarn ? "error" : "";
+      } catch (err) {
+        this.statusHtml = esc(localPreviewHint(errReason(err)));
+        this.statusKind = "error";
+      }
+    },
+  },
+});
+
+const vm = app.mount("#page-app");
+
+(async function init() {
+  try {
+    const client = await loadClient();
+    window.RPCShell.setClient(client);
+    vm.load();
+  } catch (err) {
+    console.error("[stats] 初始化失败：", err);
+    vm.statusHtml = "搜索功能加载失败，请刷新页面重试";
+    vm.statusKind = "error";
+  }
+})();
+</script>
+</body>
+</html>

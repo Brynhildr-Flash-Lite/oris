@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>标签偏好 - ORIS</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="stylesheet" href="/common.css">
+<style>
+  /* 标签偏好私有样式（.chart-box / .chart-canvas / .chart-title / .toolbar / .btn /
+     .data-table / .page-table-wrap / .pager-row / .filter-hint / .section-status 等
+     共享类一律复用 common.css，本页不再重定义） */
+  .chart-note { font-size: 12px; color: var(--muted); margin: 4px 8px 8px; }
+  .th-sort {
+    background: none; border: none; margin: 0; padding: 0; cursor: pointer;
+    font: inherit; font-weight: 700; color: var(--title);
+  }
+  .th-sort:hover { color: var(--accent-bright); text-decoration: underline; }
+  .th-sort:disabled { cursor: default; opacity: 0.7; }
+  .th-sort.active { color: var(--accent-bright); }
+  .recent-cell { white-space: nowrap; }
+  .muted-cell { color: var(--muted); }
+  .lower-bound { color: var(--mid-fg); margin-left: 3px; cursor: help; }
+  .empty-cell { text-align: center; color: var(--muted); padding: 14px; }
+</style>
+</head>
+<body data-page="tools-tag-analytics">
+<noscript>
+  <div class="nojs-alert">错误：本页面需要启用JavaScript才能使用（页面头带、导航与页脚均由脚本渲染）。请在浏览器中启用JavaScript后刷新本页。</div>
+</noscript>
+<script src="/vendor/vue.global.prod.js"></script>
+<script src="/shared/shell.js"></script>
+
+<div id="page-app" v-cloak>
+<main>
+  <div class="page-content">
+    <h1>标签偏好</h1>
+    <div class="section-status" :class="{ error: statusKind === 'error' }" v-html="statusHtml"></div>
+
+    <div class="toolbar">
+      <label>直方图范围
+        <select v-model="histScope" aria-label="直方图统计范围" :disabled="loading">
+          <option value="all">全部标签</option>
+          <option value="50">文章数前50</option>
+          <option value="20">文章数前20</option>
+        </select>
+      </label>
+      <button class="btn ghost small" :disabled="loading" @click="loadAll"
+              aria-label="重新统计标签">刷新</button>
+      <span class="filter-hint" style="margin:0">排序与翻页即时生效</span>
+    </div>
+
+    <div class="chart-box">
+      <div class="chart-title">① 标签频数分布（{{ histScopeText }} · 分 {{ HIST_BUCKETS }} 档）</div>
+      <div id="hist-chart" class="chart-canvas"></div>
+      <div class="chart-note">{{ histNote }}</div>
+    </div>
+
+    <h2>② 全标签表</h2>
+    <div class="toolbar">
+      <label>排序
+        <select v-model="sortKey" aria-label="标签表排序方式" @change="onSortSelect">
+          <option value="count">按文章数</option>
+          <option value="name">按标签名</option>
+          <option value="recent">按最近新增</option>
+        </select>
+      </label>
+      <label>每页
+        <select v-model.number="pageSize" aria-label="每页标签数" :disabled="loading">
+          <option :value="20">20</option>
+          <option :value="40">40</option>
+          <option :value="80">80</option>
+        </select>
+      </label>
+      <button class="btn ghost small" :disabled="loading || recentBusy || !pageRows.length"
+              @click="loadRecentForPage" aria-label="查询本页各标签的最近新增日期">查本页最近新增</button>
+      <span>{{ rangeText }}</span>
+      <span class="filter-hint" style="margin:0">表头点击同列可切换升 / 降序</span>
+    </div>
+
+    <div class="page-table-wrap">
+      <table class="data-table" style="min-width:520px;table-layout:fixed">
+        <colgroup>
+          <col style="width:50%">
+          <col style="width:20%">
+          <col style="width:30%">
+        </colgroup>
+        <thead>
+          <tr>
+            <th scope="col" :aria-sort="ariaSort('name')">
+              <button type="button" class="th-sort" :class="{ active: sortKey === 'name' }"
+                      :aria-label="sortLabel('name')" @click="setSort('name')">标签<span aria-hidden="true">{{ sortMark('name') }}</span></button>
+            </th>
+            <th scope="col" class="num" :aria-sort="ariaSort('count')">
+              <button type="button" class="th-sort" :class="{ active: sortKey === 'count' }"
+                      :aria-label="sortLabel('count')" @click="setSort('count')">文章数<span aria-hidden="true">{{ sortMark('count') }}</span></button>
+            </th>
+            <th scope="col" :aria-sort="ariaSort('recent')">
+              <button type="button" class="th-sort" :class="{ active: sortKey === 'recent' }"
+                      :aria-label="sortLabel('recent')" @click="setSort('recent')">最近新增<span aria-hidden="true">{{ sortMark('recent') }}</span></button>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in pageRows" :key="row.tag">
+            <td class="clip" :title="row.tag">
+              <a :href="'/?tag=' + encodeURIComponent(row.tag)" @click="rememberTag(row.tag)">{{ row.tag }}</a>
+            </td>
+            <td class="num">{{ row.count }}<span v-if="partialSet.has(row.tag)" class="lower-bound"
+                title="该标签的页面数为下限（结果可能未统计全）">*</span></td>
+            <td class="recent-cell" :class="{ 'muted-cell': !isQueried(row.tag) }">{{ recentText(row.tag) }}</td>
+          </tr>
+          <tr v-if="!pageRows.length">
+            <td class="empty-cell" colspan="3">{{ rows.length
+              ? "本页没有标签（数据已变化，请回到第1 页或刷新）"
+              : "暂无标签数据（内容尚未收录或无标签）" }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="pager-row" role="navigation" aria-label="标签表分页">
+      <button class="btn ghost small" :disabled="page <= 1" @click="goPage(page - 1)" aria-label="上一页">上一页</button>
+      <span>第 {{ page }} / {{ totalPages }} 页</span>
+      <button class="btn ghost small" :disabled="page >= totalPages" @click="goPage(page + 1)" aria-label="下一页">下一页</button>
+    </div>
+
+    <div class="chart-note" v-if="recentStatus">{{ recentStatus }}</div>
+    <div class="chart-note">「最近新增」= 该标签下最新页面的创建日期（按当前页批量查询）。未查过的标签显示「未查询」，点「查本页最近新增」或切到「按最近新增」排序即补查；按「最近新增」排序时未查询的标签一律排在末尾（不随升 / 降序翻转），其内部按文章数降序。若一次查不完，只统计前若干个并在上方说明里写明。</div>
+  </div>
+</main>
+</div>
+
+<script type="module">
+/* ================================================================
+ * 标签偏好（工具页；只读现有索引，零后端改动）——**已从导航隐藏**，仅直链可达
+ *
+ * 目标：看标签的使用分布（谁多谁少）与每个标签的「最近新增」。
+ *
+ * 请求预算（每次刷新；查询一律走 shared/api.js 的业务函数）：
+ *   A. 标签面元：getTagFacetTotals({ maxRounds: 3 })——每轮 1 个请求，轮数上限
+ *      FACET_MAX_ROUNDS=3（即首屏请求预算 ≤3）：612 个标签时第 1 轮就取到全部，
+ *      第 2 轮无新键 → 判「已取全」，共 2 个请求；标签数超 1000 时每轮再多拿
+ *      1000 个，到 3 轮仍未取全就如实标注「可能未取全：已达 3 轮上限」——绝不静默算窄。
+ *   B. 「最近新增」：只在用户切到「按最近新增」排序或点「查本页最近新增」时才发，
+ *      当前页每个标签一条子查询合并成 1 次请求；请求体过 16k 预检，装不下就截断，
+ *      并把「只算了前 N 个」写进状态行 + 表下说明。
+ *   C. 直方图分桶 / 三列排序 / 翻页：全在已取数据上客户端完成（0 请求）。
+ *
+ * 其他约定：过期响应保护（seq / recentSeq 计数器，旧结果不得覆盖新结果）；
+ * 状态行统一 setStatus(text, kind) 且一律 esc()（模板 v-html 渲染）；日期一律
+ * YYYY-MM-DD（fmtDate），基准日按北京日界（beijingToday）；图表监听
+ * rpc:themechange（用缓存数据纯重绘）与 resize（resizeAllCharts）。
+ * ================================================================ */
+import {
+  loadClient, esc, fmtDate, errReason, localPreviewHint, PAGE_SIZE,
+} from "/shared/search.js";
+import { getTagFacetTotals, getTagRecentDates } from "/shared/api.js";
+import { renderChart, resizeAllCharts, binHistogram, chartTheme, beijingToday } from "/shared/tools.js";
+
+const HIST_BUCKETS = 100;      // 直方图桶数（binHistogram 线性等宽分桶）
+const FACET_MAX_ROUNDS = 3;    // 面元补拉轮数上限 = 首屏请求预算（每轮 1 个请求）
+
+const SORT_NAMES = { count: "文章数", name: "标签名", recent: "最近新增" };
+
+const app = Vue.createApp({
+  data() {
+    return {
+      HIST_BUCKETS,
+      rows: [],             // [{tag, count}]（面元补拉所得；partial 键的 count 只是下界）
+      facetInfo: null,      // getTagFacetTotals 结果 {dist, complete, rounds, note, partial}
+      page: 1,
+      pageSize: PAGE_SIZE,
+      sortKey: "count",
+      sortDir: -1,
+      histScope: "all",
+      recentMap: {},        // tag → "YYYY-MM-DD"（"" = 已查但无记录）
+      recentStatus: "",     // 「最近新增」说明（含 16k 截断）
+      recentBusy: false,
+      recentPending: new Set(),   // 查询中的标签（重复触发合并，避免多打请求）
+      recentAgain: false,
+      loading: false,
+      statusHtml: "加载中…",
+      statusKind: "", requestError: "",
+      client: null,
+      today: beijingToday(),
+      seq: 0,
+      recentSeq: 0,
+    };
+  },
+  computed: {
+    partialSet() {
+      const info = this.facetInfo;
+      return new Set(info ? info.partial : []);
+    },
+    /** 状态行主体：标签总数 + 是否统计全（原因）+ 哪些计数只是下限。 */
+    facetStatus() {
+      const info = this.facetInfo;
+      if (!info) return "";
+      let t = "共 " + this.rows.length + " 个标签";
+      if (!info.complete) {
+        t += "（可能未统计全" + (info.note ? "：" + info.note : "") + "）";
+      }
+      if (info.partial.length) {
+        t += " · 其中 " + info.partial.length + " 个标签的页面数为下限（表中带 *）";
+      }
+      return t;
+    },
+    statusText() {
+      return this.facetStatus + (this.recentStatus ? " · " + this.recentStatus : "");
+    },
+    /** 三列排序：全部在已取数据上重排（0 请求，切换即时生效）。 */
+    sortedRows() {
+      const rows = [...this.rows];
+      const dir = this.sortDir;
+      if (this.sortKey === "name") {
+        rows.sort((a, b) => a.tag.localeCompare(b.tag, "zh-Hans-CN") * dir);
+      } else if (this.sortKey === "recent") {
+        rows.sort((a, b) => {
+          const ra = this.recentMap[a.tag] || "";
+          const rb = this.recentMap[b.tag] || "";
+          // 未查询的标签一律排末尾（不随方向翻转），其内部按文章数降序
+          if (!ra && !rb) return b.count - a.count;
+          if (!ra) return 1;
+          if (!rb) return -1;
+          if (ra !== rb) return (ra < rb ? 1 : -1) * -dir;   // dir=-1（默认）→ 日期新的在前
+          return b.count - a.count;
+        });
+      } else {
+        rows.sort((a, b) => (a.count - b.count) * dir || a.tag.localeCompare(b.tag, "zh-Hans-CN"));
+      }
+      return rows;
+    },
+    totalPages() {
+      return Math.max(1, Math.ceil(this.sortedRows.length / this.pageSize));
+    },
+    pageRows() {
+      const start = (this.page - 1) * this.pageSize;
+      return this.sortedRows.slice(start, start + this.pageSize);
+    },
+    rangeStart() {
+      return this.rows.length ? (this.page - 1) * this.pageSize + 1 : 0;
+    },
+    rangeEnd() {
+      return Math.min(this.page * this.pageSize, this.sortedRows.length);
+    },
+    rangeText() {
+      const n = this.sortedRows.length;
+      if (!n) return "共0 个标签";
+      return "共 " + n + " 个标签 · 本页第 " + this.rangeStart + " - " + this.rangeEnd + " 个";
+    },
+    histRows() {
+      const rows = [...this.rows].sort((a, b) => b.count - a.count);
+      if (this.histScope === "all") return rows;
+      return rows.slice(0, Number(this.histScope));
+    },
+    histScopeText() {
+      return this.histScope === "all" ? "全部标签" : "文章数前 " + this.histScope;
+    },
+    histBins() {
+      return binHistogram(this.histRows.map((r) => r.count), HIST_BUCKETS);
+    },
+    histNote() {
+      const rows = this.histRows;
+      const bins = this.histBins;
+      if (!rows.length) return "暂无标签数据（内容尚未收录或无标签）";
+      const counts = rows.map((r) => r.count);
+      let t = "参与统计 " + rows.length + " 个标签（文章数 " + Math.min(...counts) + " ~ " + Math.max(...counts)
+        + "）· 分 " + HIST_BUCKETS + " 档 · 基准日 " + this.today + "（北京日界，日期一律YYYY-MM-DD）";
+      if (bins.length > 1) {
+        t += " · 首档 " + Math.round(bins[0].from) + " ~ " + Math.round(bins[0].to) + " 篇含 "
+          + bins[0].count + " 个标签（长尾集中在低位档，头部差异可切「文章数前N」看）";
+      }
+      const partialTop = rows.filter((r) => this.partialSet.has(r.tag)).length;
+      if (partialTop) t += " · 其中 " + partialTop + " 个标签的页面数为下限";
+      return t;
+    },
+  },
+  methods: {
+    esc, fmtDate,
+    setStatus(text, kind) {
+      // 模板用 v-html 渲染 → 一律转义（状态文案可能含服务端错误正文）
+      this.statusHtml = esc(text);
+      this.statusKind = kind;
+    },
+    refreshStatus() {
+      if (this.requestError) { this.setStatus(this.requestError, "error"); return; }
+      this.setStatus(this.statusText, this.facetInfo && !this.facetInfo.complete ? "error" : "");
+    },
+    rememberTag(tag) {
+      // 兜底：若跳转中 ?tag= 参数被重定向 / 代理剥掉，首页从 sessionStorage 恢复
+      try { sessionStorage.setItem("rpc-search.tag", tag); } catch (_) {}
+    },
+    /* ---------- ① 直方图（客户端分桶；主题切换只重绘） ---------- */
+    async renderHist() {
+      const el = document.getElementById("hist-chart");
+      if (!el) return;
+      const bins = this.histBins;
+      if (!bins.length) {
+        const inst = window.echarts && window.echarts.getInstanceByDom(el);
+        if (inst) inst.clear();
+        return;
+      }
+      const light = document.documentElement.getAttribute("data-theme") === "light";
+      const th = chartTheme(light);
+      await renderChart(el, {
+        backgroundColor: "transparent",
+        tooltip: {
+          trigger: "axis",
+          textStyle: { color: th.textColor },
+          // 桶区间由数值拼出（无用户输入）→ 直接拼 HTML 安全
+          formatter: (params) => {
+            const b = bins[params[0].dataIndex];
+            return "文章数 " + Math.round(b.from) + " ~ " + Math.round(b.to) + "<br>标签个数 " + b.count;
+          },
+        },
+        grid: { left: 50, right: 16, top: 30, bottom: 46 },
+        xAxis: { type: "category", data: bins.map((b) => b.label), axisLabel: { color: th.textColor, rotate: 45 } },
+        yAxis: { type: "value", splitLine: { lineStyle: { color: th.borderColor } }, axisLabel: { color: th.textColor } },
+        series: [{
+          name: "标签个数", type: "bar", data: bins.map((b) => b.count),
+          itemStyle: { color: th.accent }, barCategoryGap: "20%",
+        }],
+      });
+      resizeAllCharts();
+    },
+    /* ---------- ② 排序 / 翻页（纯客户端；只有「最近新增」需要时补查当前页） ---------- */
+    setSort(key) {
+      // 表头点击：同列切换升 / 降序，换列用默认方向（文章数 / 最近新增 = 降序，标签名 = 升序）
+      if (this.sortKey === key) this.sortDir = -this.sortDir;
+      else { this.sortKey = key; this.sortDir = key === "name" ? 1 : -1; }
+      this.page = 1;
+      this.afterPageChange();
+    },
+    onSortSelect() {
+      this.sortDir = this.sortKey === "name" ? 1 : -1;
+      this.page = 1;
+      this.afterPageChange();
+    },
+    goPage(n) {
+      const p = Math.min(Math.max(1, n), this.totalPages);
+      if (p === this.page) return;
+      this.page = p;   // page watcher → 需要时补查当前页「最近新增」
+    },
+    afterPageChange() {
+      // 翻页 / 换每页大小 / 切排序后：仅在「按最近新增」排序下补查当前页（1 个请求）
+      if (this.sortKey === "recent") this.loadRecentForPage();
+    },
+    sortMark(key) {
+      if (this.sortKey !== key) return "";
+      return this.sortDir < 0 ? " ↓" : " ↑";
+    },
+    ariaSort(key) {
+      if (this.sortKey !== key) return "none";
+      return this.sortDir < 0 ? "descending" : "ascending";
+    },
+    sortLabel(key) {
+      const base = "按" + SORT_NAMES[key] + "排序";
+      if (this.sortKey !== key) return base;
+      return base + "，当前" + (this.sortDir < 0 ? "降序" : "升序") + "，点击切换为"
+        + (this.sortDir < 0 ? "升序" : "降序");
+    },
+    /* ---------- 表格「最近新增」列 ---------- */
+    isQueried(tag) {
+      return Object.prototype.hasOwnProperty.call(this.recentMap, tag);
+    },
+    recentText(tag) {
+      if (!this.isQueried(tag)) return "未查询";
+      return this.recentMap[tag] || "无记录";
+    },
+    /* ---------- 「最近新增」：当前页批量查（1 次业务函数调用） ---------- */
+    async loadRecentForPage() {
+      if (!this.client) return;
+      if (this.recentBusy) { this.recentAgain = true; return; }   // 查询中：合并重复触发
+      const rows = this.pageRows.filter(
+        (r) => !this.isQueried(r.tag) && !this.recentPending.has(r.tag)
+      );
+      if (!rows.length) return;   // 本页已全部查过 → 0 请求
+      this.recentBusy = true;
+      const my = ++this.recentSeq;
+      rows.forEach((r) => this.recentPending.add(r.tag));
+      try {
+        this.recentStatus = "「最近新增」查询中…";
+        const out = await getTagRecentDates(rows.map((r) => r.tag));
+        if (my !== this.recentSeq) return;   // 过期响应保护：旧结果不得覆盖新结果
+        if (!out.analyzed) {   // 连 1 条都装不下（标签名过长）→ 0 请求
+          this.recentStatus = "「最近新增」本轮未查询（标签名过长）";
+          this.requestError = ""; this.refreshStatus();
+          return;
+        }
+        out.dates.forEach((d) => {
+          this.recentMap[d.tag] = d.date;
+        });
+        let note = "「最近新增」已查本页 " + out.analyzed + " 个标签（基准日 " + this.today + "）";
+        if (out.analyzed < rows.length) {
+          note += " · 本页只统计了前 " + out.analyzed + " 个标签，其余显示「未查询」（再点一次继续）";
+        }
+        this.recentStatus = note;
+        this.requestError = ""; this.refreshStatus();
+      } catch (err) {
+        if (my !== this.recentSeq) return;
+        this.recentStatus = "";
+        this.requestError = localPreviewHint(errReason(err)); this.refreshStatus();
+      } finally {
+        rows.forEach((r) => this.recentPending.delete(r.tag));
+        this.recentBusy = false;
+        if (this.recentAgain) { this.recentAgain = false; this.loadRecentForPage(); }
+      }
+    },
+    /* ---------- 面元全量（补拉；首屏 ≤3 个请求） ---------- */
+    async loadAll() {
+      if (!this.client) return;
+      const my = ++this.seq;
+      this.loading = true;
+      this.setStatus("加载中…", "searching");
+      try {
+        const info = await getTagFacetTotals({ maxRounds: FACET_MAX_ROUNDS });
+        if (my !== this.seq) return;   // 过期响应保护
+        this.facetInfo = info; this.requestError = "";
+        this.rows = Object.keys(info.dist).map((tag) => ({ tag, count: info.dist[tag] }));
+        this.page = 1;
+        await this.renderHist();
+        this.refreshStatus();
+      } catch (err) {
+        if (my !== this.seq) return;
+        // 失败保留上一次的表格数据，只报错（不把已取到的数据清空）
+        this.requestError = localPreviewHint(errReason(err)); this.refreshStatus();
+      } finally {
+        if (my === this.seq) this.loading = false;
+      }
+    },
+  },
+  watch: {
+    // 翻页 / 换每页大小：只在「按最近新增」排序下补查当前页（其余排序 0 请求）
+    page() { this.afterPageChange(); },
+    pageSize() { this.page = 1; this.afterPageChange(); },
+    histScope() { this.renderHist(); },
+  },
+});
+
+const vm = app.mount("#page-app");
+
+(async function init() {
+  try {
+    const client = await loadClient();
+    vm.client = Vue.markRaw(client);
+    window.RPCShell.setClient(client);
+    // 主题切换 → 用缓存数据纯重绘直方图（0 请求）；窗口缩放 → 仅 resize
+    window.addEventListener("resize", () => resizeAllCharts());
+    window.addEventListener("rpc:themechange", () => { vm.renderHist(); });
+    vm.loadAll();
+  } catch (err) {
+    console.error("[tag-analytics] 初始化失败：", err);
+    vm.setStatus("搜索功能加载失败，请刷新页面重试", "error");
+  }
+})();
+</script>
+</body>
+</html>

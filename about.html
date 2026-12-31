@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>关于 - ORIS</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="stylesheet" href="/common.css">
+<style>
+  /*本页只有静态文字，无查询、无图表；版式沿用common.css的.page-content（980px版心+h1/h2共享样式）*/
+  .about-lede { margin: .2em 0 1em; }
+  .about-list { margin: .5em 0 .5em 2em; }
+  .about-list li { margin: .35em 0; }
+  /*占位段：只有挖坑不填才用这个样式，写完把整段删掉即可*/
+  .about-todo {
+    margin: .8em 0; padding: 8px 10px;
+    border: 1px dashed var(--border); border-radius: var(--radius);
+    background: var(--panel-2); font-size: 92%;
+  }
+</style>
+</head>
+<body data-page="about">
+<noscript>
+  <div class="nojs-alert">错误：本页面需要启用JavaScript才能使用（页面头带、导航与页脚均由脚本渲染）。请在浏览器中启用JavaScript后刷新本页。</div>
+</noscript>
+<!-- 外壳与 Vue：每页固定两条脚本（顺序不可变） -->
+<script src="/vendor/vue.global.prod.js"></script>
+<script src="/shared/shell.js"></script>
+
+<main>
+  <div class="page-content">
+    <h1>关于</h1>
+
+    <p class="about-lede">
+      ORIS是RPC管理局中文分部维基的检索站点，属wikidot增强项目<strong>辞渊计划</strong>的一部分。它收录站上的页面、讨论与评分，方便查找、对照与回顾。
+    </p>
+
+    <h2>这是什么</h2>
+    <ul class="about-list">
+      <li>提供全站检索：页面、讨论主题、帖文、用户名，也可以按标签、作者、日期、评分筛选。</li>
+      <li>提供明细页：单个页面或单个作者的历史、评分变化与活跃度。</li>
+      <li>提供统计与整理工具：收录规模、排行榜、标签检查、编号状态、历次征文。</li>
+      <li>本站是<strong>只读</strong>的，不承载创作。</li>
+    </ul>
+
+    <h2>数据来源</h2>
+    <ul class="about-list">
+      <li>网站数据与文章内容全部来自<a href="https://rpc-wiki-cn.wikidot.com/">RPC管理局中文分部维基</a>，这包含了：页面与标签、修订记录、评分与投票、讨论区主题与帖文和用户活动。用户头像数据来源于wikidot。前文所述数据全部通过闭源项目ConWarm爬取。</li>
+      <li>文章内容版权归各原作者，若无特殊说明，其内容与数据同样采用<a href="https://creativecommons.org/licenses/by-sa/3.0/deed.zh-hans"><strong>CC BY-SA 3.0</strong></a>授权方式分发。转载或引用站上内容时，请同样遵循该许可并注明原作者；转载或引用网站数据时，请同样遵循该许可注明本站作为数据来源。</li>
+      <li>本站只做整理与呈现，不修改原始数据，也不代表原作者或站方的观点。</li>
+    </ul>
+
+    <h2>页面导览</h2>
+    <div class="page-table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr><th>页面</th><th>能做什么</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><a href="/">搜索</a></td><td>检索页面、讨论主题与帖文，可用标签、作者、日期、评分等条件筛选</td></tr>
+          <tr><td>页面明细</td><td>单个页面的摘要、修订记录、最近编辑与投票、评分趋势、活跃度（从搜索结果或讨论页进入）</td></tr>
+          <tr><td>用户明细</td><td>单个作者的作品与活动概览、评分趋势、发帖记录（点作者名进入）</td></tr>
+          <tr><td><a href="/forum.html">讨论总览</a></td><td>最新回帖、活跃用户、按分类浏览讨论区</td></tr>
+          <tr><td>主题讨论</td><td>单个主题的完整楼层（从讨论总览或搜索结果进入）</td></tr>
+          <tr><td><a href="/stats.html">统计</a></td><td>收录规模，以及页面、作者、标签三个排行榜</td></tr>
+          <tr><td><a href="/tools/analytics.html">工具 · 数据分析</a></td><td>标签分组的数量变化、活跃用户、标签组合的走势</td></tr>
+          <tr><td><a href="/tools/tag-check.html">工具 · 标签检查</a></td><td>标签的拼写与翻译检查，供站务整理标签时参考</td></tr>
+          <tr><td><a href="/tools/series.html">工具 · 编号状态</a></td><td>各编号系列的占用与空闲情况</td></tr>
+          <tr><td><a href="/tools/contests.html">工具 · 征文总览</a></td><td>历次竞赛与活动总览，可进入单场明细查看赛程与获奖作品</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2>致谢与联系</h2>
+    <ul class="about-list">
+      <li>数据来自RPC管理局中文分部维基，以及在上面创作、翻译、评分的所有人。本站的工作相比之下仅是将内容重新组织与数据聚合，可通过管理局中文社群联系我们。</li>
+      <li>感谢所有为RPC管理局社群付出的创作者，如果没有他们的创作，本站将长而无物。也感谢所有社群读者，是你们为翻译与创作提供了基础。</li>
+      <li>尤其感谢正看到这一行的你，本站正是为你而建立的。</li>
+    </ul>
+
+    <h2>路线图</h2>
+    <ul class="about-list">
+      <li>面向wikidot站点与其他工具的只读查询接口：可通过api查询页面、用户、征文等数据。</li>
+      <li>更完整的检索结果与翻页：消除截断较早结果的风险。</li>
+      <li>更完整的活跃用户日视图：使过久的评分与活跃度变化表现得更精准。</li>
+      <li>账号与提醒：探索与wikidot账号体系衔接的登录能力，用于回复提醒、页面更新提醒等增强服务。</li>
+      <li>语言与编译器：为wikidot语法定义一个可校验的严格子集及其代码检查工具，为备份与将来可能的迁移提供核心组件。</li>
+    </ul>
+
+  </div>
+</main>
+
+<script type="module">
+/* 本页没有自己的查询，只为右上角快捷搜索准备 SDK；失败时只提示，不影响阅读 */
+import { loadClient } from "/shared/search.js";
+
+(async function init() {
+  try {
+    const client = await loadClient();
+    window.RPCShell.setClient(client);
+  } catch (err) {
+    console.warn("[about] 快捷搜索不可用：", err);
+  }
+})();
+</script>
+</body>
+</html>

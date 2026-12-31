@@ -1,0 +1,860 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>页面明细 - ORIS</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="stylesheet" href="/common.css">
+<style>
+  /* 页面分析私有样式；共享样式见 common.css */
+  .guide { text-align: center; padding: 48px 16px; color: var(--muted); }
+  .guide a { color: var(--accent-bright); }
+  .guide code { background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 1px 6px; }
+
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--accent-bright); border-top-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: -2px; margin-right: 6px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .page-card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px 20px; margin-bottom: 16px; }
+  .page-card h2 { font-size: 130%; color: var(--heading); margin-bottom: 10px; }
+
+  .page-head h1 { overflow-wrap: anywhere; }   /* 字号 / 配色 / 下划线一律走 common.css 的 .page-content h1 */
+  .page-head .page-meta { font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+  .page-head .page-meta a { color: var(--accent-bright); text-decoration: none; }
+  .page-head .page-meta a:hover { text-decoration: underline; }
+  .page-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .chip { font-size: 12px; background: var(--accent-soft); color: var(--accent-bright); border: 1px solid rgba(84, 141, 224, 0.35); border-radius: var(--radius); padding: 2px 10px; cursor: pointer; font-family: inherit; text-decoration: none; transition: background 0.12s ease, color 0.12s ease; }
+  .chip:hover { background: var(--accent-hover); color: #fff; }
+
+  .page-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 10px; }
+  .page-metric { background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; text-align: center; min-width: 0; }
+  .page-metric-label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .page-metric-value { font-size: 18px; color: var(--title); font-weight: 700; overflow-wrap: anywhere; }
+  .page-note { font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .page-placeholder { color: var(--muted); font-size: 13px; padding: 8px 0; }
+
+  .page-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+  /* 表格包裹/固定列宽/省略策略统一在 common.css（方案 B） */
+  .page-source { background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; max-height: 480px; overflow: auto; font-family: ui-monospace, Consolas, "Courier New", monospace; font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; color: var(--text); }
+  .page-source-toolbar { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+  .page-source-toolbar select { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 8px; font-family: inherit; font-size: 13px; }
+  /* 源码对比（合并 / 并排）：行号+增删底色，全部走站点变量（深/浅主题自动跟随） */
+  .page-diff-tools { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+  .page-diff-tools label { display: inline-flex; align-items: center; gap: 4px; }
+  .page-diff-tools select { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); font-size: 13px; max-width: 100%; }
+  .page-diff-check { white-space: nowrap; }
+  .page-diff-head { font-size: 12px; color: var(--muted); margin: 0 0 6px; }
+  .page-diff {
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 8px 10px; max-height: 480px; overflow: auto;
+    font-family: ui-monospace, Consolas, "Courier New", monospace; font-size: 12px; line-height: 1.6;
+  }
+  .page-diff-row { display: grid; grid-template-columns: 46px 46px minmax(0, 1fr); gap: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .page-diff-row.is-split { grid-template-columns: 46px minmax(0, 1fr) 46px minmax(0, 1fr); }
+  .page-diff.is-split { overflow-x: auto; }
+  .page-diff.is-split .page-diff-row { min-width: 640px; }
+  .page-diff-ln { color: var(--muted); text-align: right; user-select: none; }
+  .page-diff-text { min-width: 0; }
+  .page-diff-row.is-add .page-diff-text, .page-diff-text.is-add { background: var(--accent-soft); color: var(--accent-bright); }
+  .page-diff-row.is-del .page-diff-text, .page-diff-text.is-del { background: var(--bad-bg); color: var(--bad-fg); }
+  .page-diff-fold { padding: 2px 0; }
+  .page-diff-fold button { background: none; border: none; color: var(--accent-bright); cursor: pointer; font: inherit; font-size: 12px; padding: 0; }
+  .page-diff-fold button:hover { text-decoration: underline; }
+  .page-trend-chart { width: 100%; height: 240px; }
+  .page-stars { color: var(--highlight); letter-spacing: 1px; }
+  /* 评分分布：纯 CSS 条形（5★ → 1★ 降序） */
+  .page-bar-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 13px; }
+  .page-bar-label { flex: none; width: 34px; text-align: right; color: var(--text); }
+  .page-bar-track { flex: 1; min-width: 0; height: 14px; background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+  .page-bar-fill { height: 100%; background: var(--accent-bright); }
+  .page-bar-count { flex: none; width: 104px; text-align: right; color: var(--muted); font-size: 12px; }
+  .page-mono { font-family: ui-monospace, Consolas, "Courier New", monospace; }
+  /* 最近投票用户链接：沿用排行/统计标题链接配色（拒绝默认超链接亮蓝） */
+  .data-table a { color: var(--heading); text-decoration: none; }
+  .data-table a:hover { color: var(--accent-bright); text-decoration: underline; }
+</style>
+</head>
+<body data-page="page">
+<noscript>
+  <div class="nojs-alert">错误：本页面需要启用JavaScript才能使用（页面头带、导航与页脚均由脚本渲染）。请在浏览器中启用JavaScript后刷新本页。</div>
+</noscript>
+<script src="/vendor/vue.global.prod.js"></script>
+<script src="/shared/shell.js"></script>
+
+<div id="page-app" v-cloak>
+<main>
+  <div class="page-content">
+    <!-- 引导态：未指定 id -->
+    <div v-if="!rawId" class="guide">
+      <p>未指定页面。请从<a href="/">首页</a>搜索结果进入，或直接访问 <code>/page.html?id=页面ID</code>。</p>
+      <p style="margin-top: 8px">示例：<a href="/page.html?id=1467210233">/page.html?id=1467210233</a></p>
+    </div>
+    <!-- 错误态：非法 id（不发出任何请求） -->
+    <div v-else-if="invalidId" class="guide">
+      <p>无效页面ID：<code>{{ rawId }}</code> 仅接受纯数字（如1467210233）。</p>
+      <p style="margin-top: 8px"><a href="/">返回首页</a></p>
+    </div>
+    <template v-else>
+      <div class="section-status" :class="{ error: statusKind === 'error' }">
+        <span v-if="loading" class="spinner" aria-hidden="true"></span><span v-html="statusHtml"></span>
+      </div>
+      <!-- 页面不存在 / 未收录 -->
+      <div v-if="pageMissing && !loading && finished" class="guide">
+        <p>页面 <code>{{ rawId }}</code> 不存在或未收录。</p>
+        <p style="margin-top: 8px"><a href="/">返回首页</a></p>
+      </div>
+      <template v-else-if="page">
+        <!-- 头部元数据 -->
+        <section class="page-card page-head">
+          <h1>{{ page.title || '(无标题)' }}</h1>
+          <div class="page-meta">
+            <span>ID {{ page.id }}</span>
+            <a v-if="safeExternalUrl(page.url)" :href="safeExternalUrl(page.url)" target="_blank" rel="noopener noreferrer" title="打开源站点页面">源页面 ↗</a>
+            <span v-if="page.author">作者 <a :href="authorHref(page)">{{ page.author }}</a></span>
+            <span v-if="page.created_at">创建于{{ fmtDateZh(page.created_at) }}</span>
+            <span v-if="page.updated_at">更新于{{ fmtDateZh(page.updated_at) }}</span>
+            <span v-if="revsOk">修订 {{ revTotal }} 条</span>
+            <span class="state-badge" v-if="page.page_status === 0">已删除（数据保留，默认不出现在搜索里）</span>
+          </div>
+          <div v-if="(page.tags || []).length" class="page-tags">
+            <a v-for="t in page.tags" :key="t" class="chip" :href="'/?tags=' + encodeURIComponent(t)" :title="'按标签 ' + t + ' 筛选'">{{ t }}</a>
+          </div>
+        </section>
+
+        <!-- 核心指标（全客户端计算；五星制口径见 computed） -->
+        <section class="page-card">
+          <h2>核心指标</h2>
+          <div class="page-metrics">
+            <div class="page-metric">
+              <div class="page-metric-label">评分</div>
+              <div class="page-metric-value">{{ page.rating != null ? fmtRating(page.rating) : '—' }}</div>
+            </div>
+            <div class="page-metric">
+              <div class="page-metric-label">总票数</div>
+              <div class="page-metric-value">{{ page.rating_votes != null ? page.rating_votes : '—' }}</div>
+              <div class="page-note" v-if="votesOk && starTotal === 0 && page.rating_votes > 0">站点显示 {{ page.rating_votes }} 人评分，投票者名单未全部公开</div>
+            </div>
+            <template v-if="votesOk">
+              <div class="page-metric" title="好评=4★及以上；3★计为中性">
+                <div class="page-metric-label">好评率</div>
+                <div class="page-metric-value">{{ positivePct.toFixed(1) }}%</div>
+              </div>
+              <div class="page-metric" title="好评率按票数置信修正：票数越少越保守；0票显示0%">
+                <div class="page-metric-label">置信下限</div>
+                <div class="page-metric-value">{{ confidencePct.toFixed(1) }}%</div>
+              </div>
+              <div class="page-metric" title="1★与5★对半 = 1.000，全同分 = 0.000">
+                <div class="page-metric-label">争议指数</div>
+                <div class="page-metric-value">{{ controversy.toFixed(3) }}</div>
+              </div>
+            </template>
+            <div v-else class="page-metric">
+              <div class="page-metric-label">好评率 / 置信下限 / 争议指数</div>
+              <div class="page-metric-value page-placeholder" style="font-size: 13px">投票记录尚未收录</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 评分趋势（每日评分快照斜线；同年 MM-DD/跨年 YYYY-MM；>365 天按周聚合） -->
+        <section class="page-card">
+          <h2>评分趋势<span v-if="trendWeekly" class="page-note" style="font-weight: normal; margin-left: 8px">按周聚合</span></h2>
+          <p v-if="!snapshotsOk" class="page-placeholder">尚未收录</p>
+          <template v-else-if="trendRows.length">
+            <div class="chart-canvas page-trend-chart" aria-label="评分趋势折线图"></div>
+            <p class="page-note">曲线为每日快照（北京时间）；末点「今天」为实时数据</p>
+          </template>
+          <p v-else class="page-placeholder">暂无历史评分记录</p>
+        </section>
+
+        <!-- 评分分布（纯CSS直方图，5★→1★降序） -->
+        <section class="page-card">
+          <h2>评分分布</h2>
+          <p v-if="!votesOk" class="page-placeholder">尚未收录</p>
+          <template v-else-if="starTotal">
+            <div v-for="row in starDistribution" :key="row.stars" class="page-bar-row">
+              <label class="page-bar-label">{{ row.stars }}★</label>
+              <div class="page-bar-track"><div class="page-bar-fill" :style="{ width: row.pct.toFixed(1) + '%' }"></div></div>
+              <span class="page-bar-count">{{ row.count }}票 · {{ row.pct.toFixed(1) }}%</span>
+            </div>
+          </template>
+          <p v-else class="page-placeholder">暂无投票<template v-if="page.rating_votes > 0">（站点显示{{ page.rating_votes }}人评分，投票者名单未全部公开）</template></p>
+        </section>
+
+        <!-- 最近编辑（date_time 降序；唯一可排序字段） -->
+        <section class="page-card">
+          <h2>最近编辑</h2>
+          <p v-if="!revsOk" class="page-placeholder">尚未收录</p>
+          <template v-else-if="revs.length">
+            <div class="page-table-wrap"><table class="data-table fixed" style="min-width:620px">
+              <thead><tr><th style="width:7.5em">日期</th><th style="width:9em">修订者</th><th style="width:10em">动作</th><th style="width:16em">注解</th></tr></thead>
+              <tbody>
+                <tr v-for="r in revs" :key="r.revision_id">
+                  <td>{{ r.date_time ? fmtDate(r.date_time) : '—' }}</td>
+                  <td class="clip"><a v-if="r.user_id" :href="'/user.html?id=' + encodeURIComponent(r.user_id)">{{ userName(r.user_id) }}</a><template v-else>{{ userName(r.user_id) }}</template></td>
+                  <td class="clip" :title="Array.isArray(r.actions) ? r.actions.join('') : r.actions">{{ actionsText(r.actions) }}</td>
+                  <td class="clip">{{ r.comments || '—' }}</td>
+                </tr>
+              </tbody>
+            </table></div>
+            <div class="page-pager">
+              <span>第 {{ revOffset + 1 }}–{{ Math.min(revOffset + revPageSize, revTotal) }} 条/共 {{ revTotal }} 条</span>
+              <button type="button" class="btn small ghost" :disabled="revListLoading || revOffset === 0" @click="goRev(revOffset - revPageSize)">上一页</button>
+              <button type="button" class="btn small ghost" :disabled="revListLoading || revOffset + revPageSize >= revTotal" @click="goRev(revOffset + revPageSize)">下一页</button>
+            </div>
+          </template>
+          <p v-else class="page-placeholder">暂无修订记录</p>
+        </section>
+
+        <!-- 最近投票（无时间字段：不承诺排序，按返回顺序列出；票值为星级 1–5，非法值跳过） -->
+        <section class="page-card">
+          <h2>最近投票</h2>
+          <p v-if="!votesOk" class="page-placeholder">尚未收录</p>
+          <template v-else-if="validVotes.length">
+            <div class="page-table-wrap"><table class="data-table fixed">
+              <thead><tr><th style="width:8em">时间</th><th style="width:12em">投票者</th><th style="width:8em">票值</th></tr></thead>
+              <tbody>
+                <tr v-for="v in votePage" :key="v.id || v.user_id">
+                  <td>{{ voteTimeOf(v) }}</td>
+                  <td class="clip"><a v-if="v.user_id" :href="'/user.html?id=' + encodeURIComponent(v.user_id)">{{ userName(v.user_id) }}</a><template v-else>{{ userName(v.user_id) }}</template></td>
+                  <td class="clip"><span class="page-stars" :title="Number(v.value) + '★'">{{ '★'.repeat(Number(v.value)) }}</span></td>
+                </tr>
+              </tbody>
+            </table></div>
+            <div class="page-pager">
+              <span>第 {{ voteOffset + 1 }}–{{ Math.min(voteOffset + voteSize, validVotes.length) }} 条 / 共 {{ validVotes.length }} 条</span>
+              <button type="button" class="btn small ghost" :disabled="voteOffset === 0" @click="loadVotes(voteOffset - voteSize)">上一页</button>
+              <button type="button" class="btn small ghost" :disabled="voteOffset + voteSize >= validVotes.length" @click="loadVotes(voteOffset + voteSize)">下一页</button>
+            </div>
+          </template>
+          <p v-else class="page-placeholder">暂无投票<template v-if="page.rating_votes > 0">（站点显示 {{ page.rating_votes }} 人评分，投票者名单未全部公开）</template></p>
+        </section>
+
+        <!-- 页面源码（版本选择器：最新 = 页面记录；历史修订 = rpc_revision_sources KV；
+             对比版本 = 两个版本的行级差异，原理同 SCPPER-CN） -->
+        <section class="page-card">
+          <h2>页面源码</h2>
+          <template v-if="page.content_full === 1 && page.content">
+            <div class="page-source-toolbar">
+              <template v-if="!diffMode">
+                <select aria-label="源码版本" v-model="selectedRev" @change="onRevChange">
+                  <option :value="null">最新修订</option>
+                  <option v-for="r in selectorRevs" :key="r.revision_id" :value="r.revision_id">rev {{ r.revision_id }}<template v-if="r.date_time"> · {{ fmtDate(r.date_time) }}</template></option>
+                </select>
+                <span v-if="!selectorOk" class="page-note">修订列表尚未收录</span>
+                <span v-else-if="selectorTotal > 1000" class="page-note">仅列最近1000（前500有源码）</span>
+                <span v-if="!revView || revView.status === 'ok'" class="page-mono">源码字符数 {{ displayContent.length }} · 文字字数 {{ displayTextLen }}</span>
+                <button v-if="!revView || revView.status === 'ok'" type="button" class="btn small" @click="copySource">复制源码</button>
+                <button v-if="!revView || revView.status === 'ok'" type="button" class="btn small ghost" @click="downloadSource">下载源码</button>
+                <button v-if="diffAvailable" type="button" class="btn small ghost" @click="toggleDiff">对比版本</button>
+              </template>
+              <button v-else type="button" class="btn small ghost" @click="toggleDiff">退出对比</button>
+              <span v-if="copyMsg" class="page-note">{{ copyMsg }}</span>
+            </div>
+            <template v-if="!diffMode">
+              <p v-if="revView && revView.status !== 'ok'" class="page-placeholder">{{ revView.message }}</p>
+              <pre v-else class="page-source">{{ displayContent }}</pre>
+            </template>
+            <template v-else>
+              <div class="page-diff-tools">
+                <label>基准
+                  <select aria-label="对比的基准版本" v-model="diffBase" @change="refreshDiff">
+                    <option v-for="v in diffVersions" :key="'b-' + v.value" :value="v.value">{{ v.label }}</option>
+                  </select>
+                </label>
+                <label>对比
+                  <select aria-label="对比的目标版本" v-model="diffCompare" @change="refreshDiff">
+                    <option v-for="v in diffVersions" :key="'c-' + v.value" :value="v.value">{{ v.label }}</option>
+                  </select>
+                </label>
+                <span class="page-diff-views">
+                  <button type="button" class="btn small" :class="{ ghost: diffView !== 'unified' }" @click="diffView = 'unified'">合并</button>
+                  <button type="button" class="btn small" :class="{ ghost: diffView !== 'split' }" @click="diffView = 'split'">并排</button>
+                </span>
+                <label class="page-diff-check"><input type="checkbox" v-model="diffIgnoreWs" @change="refreshDiff"> 忽略行尾空白</label>
+                <label class="page-diff-check"><input type="checkbox" v-model="diffCollapse"> 折叠未变化</label>
+              </div>
+              <p v-if="diffBusy" class="page-placeholder">正在取两个版本的源码…</p>
+              <p v-else-if="diffMessage" class="page-placeholder">{{ diffMessage }}</p>
+              <template v-else-if="diffStats">
+                <p class="page-diff-head">
+                  变化 {{ diffStats.blocks }} 处 · +{{ diffStats.added }} / −{{ diffStats.removed }}
+                  <span v-if="diffSame"> · 两个版本内容一致</span>
+                  <span v-if="diffStats.coarse"> · 内容改动较大，按整段对比显示</span>
+                </p>
+                <div class="page-diff" :class="{ 'is-split': diffView === 'split' }">
+                  <template v-if="diffView === 'split'">
+                    <template v-for="row in diffRows" :key="row.key">
+                      <div v-if="row.kind === 'fold'" class="page-diff-fold">
+                        <button type="button" @click="toggleFold(row.id)">{{ row.expanded ? "折叠" : "展开" }} {{ row.skipped }} 行未变化（{{ foldText(row) }}）</button>
+                      </div>
+                      <div v-else class="page-diff-row is-split">
+                        <span class="page-diff-ln">{{ row.leftLine === null ? "" : row.leftLine }}</span>
+                        <span class="page-diff-text" :class="row.leftType === 'del' ? 'is-del' : ''">{{ row.leftText === "" ? " " : row.leftText }}</span>
+                        <span class="page-diff-ln">{{ row.rightLine === null ? "" : row.rightLine }}</span>
+                        <span class="page-diff-text" :class="row.rightType === 'add' ? 'is-add' : ''">{{ row.rightText === "" ? " " : row.rightText }}</span>
+                      </div>
+                    </template>
+                  </template>
+                  <template v-else>
+                    <template v-for="row in diffRows" :key="row.key">
+                      <div v-if="row.kind === 'fold'" class="page-diff-fold">
+                        <button type="button" @click="toggleFold(row.id)">{{ row.expanded ? "折叠" : "展开" }} {{ row.skipped }} 行未变化（{{ foldText(row) }}）</button>
+                      </div>
+                      <div v-else class="page-diff-row" :class="'is-' + row.type">
+                        <span class="page-diff-ln">{{ row.oldLine === null ? "" : row.oldLine }}</span>
+                        <span class="page-diff-ln">{{ row.newLine === null ? "" : row.newLine }}</span>
+                        <span class="page-diff-text">{{ row.text === "" ? " " : row.text }}</span>
+                      </div>
+                    </template>
+                  </template>
+                </div>
+              </template>
+            </template>
+          </template>
+          <template v-else-if="revView && revView.status !== 'ok'">
+            <p class="page-placeholder">{{ revView.message }}</p>
+          </template>
+          <template v-else-if="page.content_full === 0">
+            <p class="page-placeholder">源码未保存，此处为渲染文本</p>
+            <pre v-if="page.body_text" class="page-source">{{ page.body_text }}</pre>
+          </template>
+          <p v-else class="page-placeholder">暂无源码</p>
+        </section>
+      </template>
+    </template>
+  </div>
+</main>
+</div>
+
+<script type="module">
+/* ================================================================
+ * 页面分析（page.html?id=<pageId>，无构建 Vue 化，对标 Scpper 页面详情）
+ * - 查询一律走 shared/api.js 的业务函数（页面里不出现索引名 / 查询字段）：
+ *   ① getPageDetail(pageId, revPageSize)：页面明细首屏聚合 —— 页面记录 / 修订首页 /
+ *      逐票 / 每日评分快照 / 版本选择器瘦身列表 / 逐票快照 / 全站最新快照档，
+ *      七个业务问题合成 1 次请求
+ *   （每日评分快照、变化行压缩 → 评分趋势斜线；X 轴同年 MM-DD / 跨年 YYYY-MM；
+ *   跨度 >365 天按周聚合 + 灰字角标；末点早于今天时补一个「今天」点取实时数据
+ *   （rating/rating_votes 当前值），单点页也连成到今天的斜线）
+ *   ② getRevisionSource(pageId, revisionId)：历史修订切换时取该版源码；最新修订
+ *   复用页面记录 content（0 请求）
+ *   ③ 源码对比（「对比版本」，原理同 SCPPER-CN：行级 diff + 行号 + 折叠未变化 +
+ *   合并 / 并排两视图）：两个版本的源码各自按需取（未命中缓存的版本才发；
+ *   已取过的版本 0 请求），比对与渲染全客户端（shared/diff.js）
+ * - 二次请求（有 user_id 时）：getUsersByIds 回填修订者/投票者显示名
+ *   （查不到回退 user_id）
+ * - 核心指标全客户端计算（五星制：票的 value 为星级 1–5，非法值跳过）：
+ *   好评率（4★+5★/全部票，3★ 计中性）、置信下限（Wilson 95% 下界，p=好评率）、
+ *   争议指数（σ/2 星级标准差归一化，0 票 → 0.000）+ 评分分布纯 CSS 直方图；
+ *   明细 0 条但 rating_votes>0 时票数旁加注「站点显示 N 人评分，投票者名单未全部公开」
+ * - id 校验 /^\d+$/（防过滤器注入）；无效/缺失 → 引导态，零请求
+ * ================================================================ */
+import {
+  loadClient, esc, fmtDate, fmtDateZh, fmtRating,
+  errReason, localPreviewHint, missingIndexesOf, actionsText, safeExternalUrl,
+} from "/shared/search.js";
+import { getPageDetail, getPageRevisions, getRevisionSource, getUsersByIds } from "/shared/api.js";
+import { renderChart, chartTheme, resizeAllCharts, chartDateLabel, weeklyAggregate, voteTimeLabel, beijingToday } from "/shared/tools.js";
+import { diffLines, isSameDiff, buildUnifiedRows, buildSplitRows, foldRangeText } from "/shared/diff.js";
+
+const app = Vue.createApp({
+  data() {
+    const rawId = new URLSearchParams(location.search).get("id") ?? "";
+    return {
+      rawId,
+      invalidId: rawId !== "" && !/^\d+$/.test(rawId),
+      revPageSize: 10,   // 全部翻页列表统一 10 条/页
+      page: null,
+      pageMissing: false,
+      finished: false,
+      revs: [],
+      revTotal: 0,
+      revOffset: 0,
+      revsOk: false,
+      revListLoading: false,
+      votes: [],
+      voteSortDates: {},   // user_id → 最近变化日（来自逐票快照最新档的首个非零行）
+      latestVoteArchive: "",  // 全站最新一档逐票快照日期（无快照行的新票据此判「今天」）
+      today: "",              // 北京今日（客户端按北京日历日算）
+      voteSize: 10,
+      voteOffset: 0,
+      votesOk: false,
+      snapshotsOk: false,
+      trendRows: [],
+      trendWeekly: false,
+      // 版本选择器：最近修订降序前 1000（仅 revision_id / date_time 小字段）
+      selectorRevs: [],
+      selectorOk: true,
+      selectorTotal: 0,
+      selectedRev: null,    // null = 最新（复用页面记录 content，0 请求）
+      revView: null,        // 历史修订视图 {status, content, message}
+      // 源码对比（对比版本）：两个修订的行级差异，全客户端计算
+      diffMode: false,
+      diffView: "unified",   // unified 合并 / split 并排
+      diffBase: "latest",    // "latest" 或 revision_id 字符串
+      diffCompare: "latest",
+      diffIgnoreWs: false,   // 忽略行尾空白
+      diffCollapse: true,    // 折叠未变化
+      diffFolds: {},         // 展开态 {foldId: true}
+      diffBusy: false,
+      diffMessage: "",
+      diffOps: [],
+      diffStats: null,
+      diffCache: {},         // 版本键 → 源码文本（已取过的版本不再发请求）
+      diffSeq: 0,
+      users: {},
+      loading: false,
+      statusHtml: "",
+      statusKind: "",
+      copyMsg: "",
+      client: null,
+      seq: 0,
+    };
+  },
+  computed: {
+    // 有效票：value 为星级 1–5（number/string 归一）；非法值跳过、不进任何统计。
+    // 排序：最近变化日倒序（快照口径，改票前移）；无快照行 = 最近新投/新改的票
+    // → 视为最新排最前；同日并列不加次级键，依赖 sort 稳定性保留原序（≈ 投出顺序）
+    validVotes() {
+      const rows = this.votes.filter((v) => {
+        const x = Number(v.value);
+        return x >= 1 && x <= 5;
+      });
+      const LATEST = "9999-12-31";
+      return rows.slice().sort((a, b) => {
+        const da = this.voteDateOf(a) || LATEST;
+        const db = this.voteDateOf(b) || LATEST;
+        return da < db ? 1 : da > db ? -1 : 0;
+      });
+    },
+    votePage() {
+      return this.validVotes.slice(this.voteOffset, this.voteOffset + this.voteSize);
+    },
+    starCounts() {                       // {1: n1, 2: n2, 3: n3, 4: n4, 5: n5}
+      const c = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+      this.validVotes.forEach((v) => {
+        const x = Number(v.value);
+        c[x]++;
+      });
+      return c;
+    },
+    starTotal() {                        // 有效票数（过滤非法值后的 n）
+      return this.validVotes.length;
+    },
+    starDistribution() {                 // 直方图行数组 [{stars, count, pct}]，5★ → 1★ 降序
+      const n = this.starTotal;
+      return [5, 4, 3, 2, 1].map((s) => ({
+        stars: s,
+        count: this.starCounts[s],
+        pct: n ? (this.starCounts[s] / n) * 100 : 0,
+      }));
+    },
+    positivePct() {                      // 好评 = 4★+5★，分母 = 全部有效票（3★ 计中性，只进分母）
+      const n = this.starTotal;
+      return n ? ((this.starCounts[4] + this.starCounts[5]) / n) * 100 : 0;
+    },
+    confidencePct() {                    // Wilson 95% 下界：p=好评率，z=1.96，n=有效票数；0 票 → 0%
+      const n = this.starTotal;
+      if (!n) return 0;
+      const z = 1.96;
+      const p = (this.starCounts[4] + this.starCounts[5]) / n;
+      const lower = (p + (z * z) / (2 * n) - z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / (1 + (z * z) / n);
+      return lower * 100;
+    },
+    controversy() {                      // 争议指数 = σ/2：星级标准差归一化；0 票 → 0.000
+      const n = this.starTotal;
+      if (!n) return 0;
+      const mean = this.validVotes.reduce((acc, v) => acc + Number(v.value), 0) / n;
+      const variance = this.validVotes.reduce((acc, v) => {
+        const d = Number(v.value) - mean;
+        return acc + d * d;
+      }, 0) / n;
+      return Math.sqrt(variance) / 2;
+    },
+    textLen() { return String((this.page && this.page.body_text) || "").replace(/\s/g, "").length; },
+    latestRevId() { return (this.selectorRevs[0] || {}).revision_id; },
+    displayContent() {
+      // 历史修订视图优先；否则最新 = 页面记录 content
+      if (this.revView) return this.revView.content || "";
+      return this.page ? (this.page.content || "") : "";
+    },
+    displayTextLen() {
+      if (this.revView) return (this.revView.content || "").replace(/\s/g, "").length;
+      return this.textLen;
+    },
+    /* ---------- 源码对比（对比版本）---------- */
+    // 可对比的版本清单：「最新修订」+ 版本选择器的修订列表（同一批数据，0 请求）
+    diffVersions() {
+      const out = [{ value: "latest", label: "最新修订" }];
+      for (const r of this.selectorRevs) {
+        out.push({
+          value: String(r.revision_id),
+          label: "rev " + r.revision_id + (r.date_time ? " · " + fmtDate(r.date_time) : ""),
+        });
+      }
+      return out;
+    },
+    diffAvailable() { return this.selectorOk && this.selectorRevs.length > 0; },
+    diffSame() { return isSameDiff(this.diffStats); },
+    // 视图行：换视图 / 折展 / 勾选只重算这里，0 请求
+    diffRows() {
+      if (!this.diffOps.length) return [];
+      const opts = { contextLines: 2, collapseUnchanged: this.diffCollapse, expanded: this.diffFolds };
+      return this.diffView === "split" ? buildSplitRows(this.diffOps, opts) : buildUnifiedRows(this.diffOps, opts);
+    },
+  },
+  methods: {
+    esc, fmtDate, fmtDateZh, fmtRating, actionsText, safeExternalUrl,
+    setStatus(text, kind) {
+      this.statusHtml = esc(text);   // 一律转义：模板用 v-html 渲染，错误分支含用户输入/服务端正文
+      this.statusKind = kind;
+    },
+    authorHref(page) {
+      // 有 created_by_id 优先跳用户档案页；无 id 退回按名字筛选
+      if (page && page.created_by_id != null && page.created_by_id !== "") {
+        return "/user.html?id=" + encodeURIComponent(page.created_by_id);
+      }
+      return "/index.html?type=page&author=" + encodeURIComponent(page.author);
+    },
+    userName(uid) {
+      if (uid == null) return "—";
+      return this.users[String(uid)] || uid;
+    },
+    voteDateOf(v) {
+      // 「最近变化日」排序键：抓取侧 changed_at 优先（新投/改票当天即真值），
+      // 回退快照行日期；两者皆无 → ""（排序按最新处理）
+      return String(v.changed_at || this.voteSortDates[String(v.user_id || "")] || "");
+    },
+    voteTimeOf(v) {
+      // 三档口径见 shared/tools.js voteTimeLabel：changed_at → 快照行 → 「最新档之后」
+      return voteTimeLabel(this.voteSortDates[String(v.user_id || "")], v.changed_at,
+                           this.latestVoteArchive, this.today);
+    },
+    loadVotes(offset) {
+      // 最近投票客户端分页：validVotes 已按最近变化日排序，这里只挪游标
+      if (offset < 0) return;
+      this.voteOffset = offset;
+    },
+    async backfillUsers() {
+      const ids = new Set();
+      this.votes.forEach((v) => { if (v.user_id != null) ids.add(String(v.user_id)); });
+      this.revs.forEach((r) => { if (r.user_id != null) ids.add(String(r.user_id)); });
+      if (!ids.size) return;
+      const userRes = await getUsersByIds(Array.from(ids));
+      if (userRes && userRes.hits) {
+        const m = {};
+        userRes.hits.forEach((u) => { m[String(u.user_id)] = u.wikidot_name; });
+        this.users = m;
+      }
+    },
+    applyPage(res) {
+      this.page = (res && res.hits && res.hits[0]) || null;
+      this.pageMissing = !this.page;
+      document.title = this.page && this.page.title ? this.page.title + " - ORIS" : "页面明细 - ORIS";
+    },
+    applyRevs(res, offset) {
+      this.revTotal = res ? (res.estimatedTotalHits ?? res.totalHits ?? 0) : 0;
+      this.revs = (res && res.hits) || [];
+      this.revOffset = offset;
+    },
+    applyVotes(res) {
+      this.votes = (res && res.hits) || [];
+    },
+    applySelector(res) {
+      // 版本选择器数据（每页加载重置选中态）
+      this.selectorOk = res !== null;
+      this.selectorRevs = (res && res.hits) || [];
+      this.selectorTotal = res ? (res.estimatedTotalHits ?? 0) : 0;
+      this.selectedRev = null;
+      this.revView = null;
+    },
+    /* ---------- 源码对比（对比版本，原理同 SCPPER-CN）---------- */
+    toggleDiff() {
+      this.diffMode = !this.diffMode;
+      this.copyMsg = "";
+      if (!this.diffMode) return;
+      // 进入时给一组合理默认：当前选中的版本 与 它上一个（更旧）的修订
+      const list = this.selectorRevs;
+      const curId = this.selectedRev == null ? null : String(this.selectedRev);
+      const idx = curId == null ? 0 : Math.max(0, list.findIndex((r) => String(r.revision_id) === curId));
+      // 正在看「最新修订」时，对比侧也用 "latest"（复用页面记录，0 请求）
+      const cur = curId == null ? "latest" : (list[idx] ? String(list[idx].revision_id) : "latest");
+      const older = list[idx + 1] ? String(list[idx + 1].revision_id) : null;
+      this.diffCompare = cur;
+      this.diffBase = older || "latest";
+      this.diffFolds = {};
+      if (this.diffBase === this.diffCompare) {
+        this.diffOps = [];
+        this.diffStats = null;
+        this.diffMessage = "该页面没有可对比的第二个版本";
+        return;
+      }
+      this.refreshDiff();
+    },
+    /** 取某个版本（"latest" 或 revision_id）的源码；已取过的版本走缓存，不再发请求。 */
+    async sourceOfRevision(key) {
+      if (key === "latest" || key == null) return { ok: true, content: String(this.page.content || "") };
+      const k = String(key);
+      if (k in this.diffCache) return { ok: true, content: this.diffCache[k] };
+      const src = await getRevisionSource(this.rawId, k);
+      if (src.status === "missing-index") return { ok: false, message: "修订源码尚未收录" };
+      const hit = src.hit;
+      if (!hit) return { ok: false, message: "rev " + k + " 的源码未保存" };
+      const text = String(hit.content || "");
+      this.diffCache[k] = text;
+      return { ok: true, content: text };
+    },
+    async refreshDiff() {
+      if (!this.diffMode || !this.client) return;
+      const my = ++this.diffSeq;
+      this.diffBusy = true;
+      this.diffMessage = "";
+      try {
+        const [base, cmp] = await Promise.all([
+          this.sourceOfRevision(this.diffBase),
+          this.sourceOfRevision(this.diffCompare),
+        ]);
+        if (my !== this.diffSeq) return;
+        if (!base.ok || !cmp.ok) {
+          this.diffOps = [];
+          this.diffStats = null;
+          this.diffMessage = base.ok ? cmp.message : base.message;
+          return;
+        }
+        const out = diffLines(base.content, cmp.content, { ignoreWhitespace: this.diffIgnoreWs });
+        this.diffOps = out.ops;
+        this.diffStats = out.stats;
+        this.diffFolds = {};
+      } catch (err) {
+        if (my !== this.diffSeq) return;
+        this.diffOps = [];
+        this.diffStats = null;
+        const missing = missingIndexesOf(err);
+        this.diffMessage = missing.size
+          ? "修订源码尚未收录" : localPreviewHint(errReason(err));
+      } finally {
+        if (my === this.diffSeq) this.diffBusy = false;
+      }
+    },
+    toggleFold(id) {
+      const next = Object.assign({}, this.diffFolds);
+      if (next[id]) delete next[id]; else next[id] = true;
+      this.diffFolds = next;
+    },
+    foldText(row) { return foldRangeText(row); },
+    async onRevChange() {
+      // 最新修订（null 或窗口头）：复用页面记录 content，0 请求
+      if (!this.selectedRev || this.selectedRev === this.latestRevId) {
+        this.revView = null;
+        return;
+      }
+      await this.loadRevSource(this.selectedRev);
+    },
+    async loadRevSource(rid) {
+      if (!this.client) return;
+      const ridText = String(rid);
+      if (!/^\d+$/.test(ridText)) {
+        this.revView = { status: "missing", message: "该修订源码未保存" };
+        return;
+      }
+      try {
+        // 修订源码按「页面 + 修订号」取；过滤写法（数值字段不加引号）在 shared/api.js 内
+        const src = await getRevisionSource(this.rawId, ridText);
+        if (src.status === "missing-index") {
+          this.revView = { status: "missing-index", message: "修订源码尚未收录" };
+          return;
+        }
+        const hit = src.hit;
+        if (!hit) {
+          this.revView = { status: "missing", message: "该修订源码未保存" };
+          return;
+        }
+        this.revView = {
+          status: "ok",
+          rid: ridText,
+          content: hit.content || "",
+          content_full: hit.content_full,
+        };
+      } catch (err) {
+        // 源码索引缺失时显示「修订源码尚未收录」，其余按网络/服务错误提示
+        const missing = missingIndexesOf(err);
+        if (missing.size) {
+          this.revView = { status: "missing-index", message: "修订源码尚未收录" };
+        } else {
+          this.revView = { status: "error", message: localPreviewHint(errReason(err)) };
+        }
+      }
+    },
+    async load() {
+      if (!this.rawId || this.invalidId || !this.client) return;
+      const mySeq = ++this.seq;
+      this.loading = true;
+      this.setStatus("加载中…", "searching");
+      try {
+        const detail = await getPageDetail(this.rawId, this.revPageSize);
+        if (mySeq !== this.seq) return;
+        if (detail.page === null) {
+          this.setStatus("页面内容尚未收录，稍后重试", "error");
+          return;
+        }
+        this.applyPage(detail.page);
+        this.revsOk = detail.revs !== null;
+        this.votesOk = detail.votes !== null;
+        this.snapshotsOk = detail.snapshots !== null;
+        this.applyRevs(detail.revs, 0);
+        this.applyVotes(detail.votes);
+        this.applySelector(detail.selector);
+        this.trendRows = (detail.snapshots && detail.snapshots.hits) || [];
+        this.today = beijingToday();
+        this.latestVoteArchive =
+          ((detail.archive && detail.archive.hits && detail.archive.hits[0]) || {}).snapshot_date || "";
+        // 最近投票排序映射：每票最近一次非零变化日（撤票 0 行跳过；08-20 基线前的票记 08-20）
+        for (const h of (detail.voteSnapshots && detail.voteSnapshots.hits) || []) {
+          if (h.value === 0) continue;
+          const k = String(h.user_id || "");
+          if (!(k in this.voteSortDates)) this.voteSortDates[k] = String(h.snapshot_date || "");
+        }
+        await this.backfillUsers();
+        this.$nextTick(() => this.renderTrend());
+        if (mySeq !== this.seq) return;
+        this.setStatus("", "");   // 加载成功不显示状态行（数据由各板块自述）
+      } catch (err) {
+        if (mySeq !== this.seq) return;
+        const missing = missingIndexesOf(err);
+        if (missing.size && !this.page) {
+          this.setStatus("页面内容尚未收录，稍后重试", "error");
+        } else {
+          this.setStatus(localPreviewHint(errReason(err)), "error");
+        }
+      } finally {
+        if (mySeq === this.seq) {
+          this.loading = false;
+          this.finished = true;
+        }
+      }
+    },
+    async goRev(offset) {
+      if (!this.client || offset < 0 || this.revListLoading) return;
+      const mySeq = ++this.seq;
+      this.revListLoading = true;
+      try {
+        const page = await getPageRevisions(this.rawId, offset, this.revPageSize);
+        if (mySeq !== this.seq) return;
+        this.revsOk = page.revs !== null;
+        this.applyRevs(page.revs, offset);
+        await this.backfillUsers();
+      } catch (err) {
+        if (mySeq !== this.seq) return;
+        this.setStatus(localPreviewHint(errReason(err)), "error");
+      } finally {
+        if (mySeq === this.seq) this.revListLoading = false;
+      }
+    },
+    async copySource() {
+      // 作用于当前显示版本（最新 = 页面记录；历史 = revView）
+      try {
+        await navigator.clipboard.writeText(this.displayContent);
+        this.copyMsg = "已复制到剪贴板";
+      } catch (err) {
+        this.copyMsg = "复制失败：请在上方源码框内手动全选复制（浏览器可能限制剪贴板访问）";
+      }
+      setTimeout(() => { this.copyMsg = ""; }, 4000);
+    },
+    downloadSource() {
+      // 作用于当前显示版本；历史修订文件名带 -rev<id>
+      const blob = new Blob([this.displayContent], { type: "text/plain;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      const isRev = this.selectedRev && this.selectedRev !== this.latestRevId;
+      a.download = (this.page.fullname || "page-" + this.page.id) + (isRev ? "-rev" + this.selectedRev : "") + ".txt";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 0);
+    },
+    async renderTrend() {
+      // 评分趋势：每日评分快照（变化行压缩）→ 斜线（无阶梯转角）；
+      // X 轴同年 MM-DD / 跨年 YYYY-MM；跨度 >365 天按周聚合（角标「按周聚合」）；
+      // 末点「今天」取实时值单独追加。图表失败不影响页面其余板块。
+      if (!this.trendRows.length) return;
+      try {
+        const light = document.documentElement.getAttribute("data-theme") === "light";
+        const th = chartTheme(light);
+        let rows = this.trendRows.slice().sort((a, b) => String(a.snapshot_date || "").localeCompare(String(b.snapshot_date || "")));
+        // 快照日期为北京日历日（后端口径一致）
+        const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+        // 跨年按周聚合（>365 天）：桶键 = 周一 ISO（_wkey）；「今天」末点不参与聚合
+        const agg = weeklyAggregate(rows, (r) => String(r.snapshot_date || ""));
+        if (agg.weekly) rows = agg.points;
+        this.trendWeekly = agg.weekly;
+        // 去冗余中间节点：快照点值与前一保留点相同（无数据变化）→ 不画；
+        // 「今天」不参与去冗余（强制显示，除非今天已是首个节点）
+        const kept = [];
+        for (const r of rows) {
+          const prev = kept[kept.length - 1];
+          if (!prev || prev.rating !== r.rating || prev.rating_votes !== r.rating_votes) kept.push(r);
+        }
+        rows = kept;
+        const lastSnap = rows[rows.length - 1];
+        if (lastSnap && String(lastSnap.snapshot_date || "") < today) {
+          // 末点「今天」强制显示：实时数据优先，缺失回退最后快照值（延长平线）
+          rows.push({
+            snapshot_date: today,
+            rating: this.page && this.page.rating != null ? this.page.rating : lastSnap.rating,
+            rating_votes: this.page && this.page.rating_votes != null ? this.page.rating_votes : lastSnap.rating_votes,
+          });
+        }
+        const firstX = rows[0] ? (rows[0]._wkey || String(rows[0].snapshot_date || "")) : "";
+        const lastRow = rows[rows.length - 1];
+        const lastX = lastRow ? (lastRow._wkey || String(lastRow.snapshot_date || "")) : firstX;
+        const crossYear = firstX.slice(0, 4) !== lastX.slice(0, 4);
+        const labels = rows.map((r) => chartDateLabel(r._wkey || String(r.snapshot_date || ""), crossYear));
+        const xData = rows.map((r) => r._wkey || String(r.snapshot_date || ""));
+        await renderChart(document.querySelector(".page-trend-chart"), {
+          backgroundColor: "transparent",
+          tooltip: { trigger: "axis", textStyle: { color: th.textColor } },
+          legend: { top: 0, textStyle: { color: th.textColor } },
+          grid: { left: 46, right: 46, top: 34, bottom: 48 },
+          xAxis: {
+            type: "category", data: xData,
+            axisLabel: {
+              color: th.textColor, rotate: 0, interval: "auto",
+              formatter: (val, idx) => labels[idx],
+            },
+          },
+          yAxis: [
+            { type: "value", min: 0, max: 5, axisLabel: { color: th.textColor }, splitLine: { lineStyle: { color: th.borderColor } } },
+            { type: "value", min: 0, axisLabel: { color: th.textColor }, splitLine: { show: false } },
+          ],
+          series: [
+            { name: "评分", type: "line", data: rows.map((r) => r.rating), lineStyle: { color: th.accent }, itemStyle: { color: th.accent }, symbolSize: 4 },
+            { name: "票数", type: "line", yAxisIndex: 1, data: rows.map((r) => r.rating_votes), lineStyle: { color: "#f0c860" }, itemStyle: { color: "#f0c860" }, symbolSize: 4 },
+          ],
+        });
+      } catch (err) {
+        console.warn("[page] 评分趋势图渲染失败：", err);
+      }
+    },
+  },
+});
+
+const vm = app.mount("#page-app");
+
+(async function init() {
+  try {
+    const client = await loadClient();
+    vm.client = Vue.markRaw(client);
+    window.RPCShell.setClient(client);
+    window.addEventListener("resize", () => resizeAllCharts());
+    // 主题切换：按新配色重渲染趋势图（无需刷新页面）
+    window.addEventListener("rpc:themechange", () => vm.renderTrend());
+    vm.load();
+  } catch (err) {
+    console.error("[page] 初始化失败：", err);
+    vm.setStatus("搜索功能加载失败，请刷新页面重试", "error");
+    vm.finished = true;
+  }
+})();
+</script>
+</body>
+</html>

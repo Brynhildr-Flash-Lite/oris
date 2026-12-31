@@ -1,0 +1,695 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数据分析 - ORIS</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="stylesheet" href="/common.css">
+<style>
+  /* 站点数据分析私有样式（.chart-box / .chart-canvas / .chart-title / .chart-note /
+     .toolbar / .chip / .section-status / .btn 等共享类一律复用 common.css） */
+  /* 已选标签复用共享 .chip 样式；移除按钮对齐 index.html 的 .sel-chip-x（悬浮变红） */
+  .combo-tags { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 0 0 12px; }
+  .combo-tags .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px 2px 10px; cursor: default; }
+  .combo-tags .chip-x {
+    border: none; background: transparent; color: var(--muted); font-size: 14px;
+    line-height: 1; cursor: pointer; padding: 0 2px; font-family: inherit;
+  }
+  .combo-tags .chip-x:hover { color: #f54242; }
+  .combo-input { flex: 0 1 240px; min-width: 160px; }
+  .chart-note { font-size: 12px; color: var(--muted); margin: 4px 8px 8px; }
+  /* 同行并列：宽屏两列，窄屏自动堆叠。同一排的两块**等高对齐**：卡片左右拉伸到同一高度，
+     标题行固定同高（带控件的卡片把控件放进标题行），图注 margin-top: auto 贴到卡片底边，
+     因此两块的上下边、标题、画布、图注都在同一水平线上。 */
+  .chart-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: stretch; margin-bottom: 16px; }
+  .chart-row.groups { grid-template-columns: 2fr 3fr; }   /* 左列放分组按钮，右列放占比图（照参照站比例） */
+  /* 行内卡片必须 margin: 0（common.css 的 .chart-box 带 margin-bottom: 16px）：拉伸对齐算的是
+     含外边距的尺寸，留着它就等于饼图卡比整行矮 16px，按钮块会突出来一截。行距改由 .chart-row 自己带。 */
+  .chart-row .chart-box { display: flex; flex-direction: column; margin-bottom: 0; }
+  .chart-row .chart-title { margin-top: 0; }
+  .chart-row .chart-box > .chart-note { margin-top: auto; }
+  .chart-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; margin: 4px 8px 8px; }
+  .chart-head .chart-title { margin: 0; }
+  @media (max-width: 860px) { .chart-row, .chart-row.groups { grid-template-columns: 1fr; } }
+  /* 分组按钮：做成和图表卡同款的小卡片（面板底 + 细描边 + 圆角），排在左列与占比图并排，
+     宽屏一列两张、窄屏逐级折行。既是计数展示也是筛选开关：点击切换、单选、再点一次取消，
+     选中 = 强调色描边 + 计数后的 ✓ */
+  .cat-cards {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px; align-content: stretch;   /* 行高等分：整块正好与右边的占比图等高 */
+  }
+  .cat-card {
+    display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0;
+    cursor: pointer; font-family: inherit; text-align: left;
+    background: var(--panel); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 12px;
+    transition: background 0.12s ease, border-color 0.12s ease;
+  }
+  .cat-card:hover { border-color: var(--accent-bright); }
+  .cat-card.on { background: var(--panel-2); border-color: var(--accent-hover); }
+  .cat-card .cat-name { font-size: 12px; line-height: 1.25; color: var(--muted); }
+  .cat-card.on .cat-name { color: var(--text); }
+  .cat-check { margin-left: 4px; font-size: 12px; font-weight: 700; color: var(--accent-bright); }
+  /* 数字颜色由行内样式给（= 该分组的图表色），所以这里只定字号 */
+  .cat-card .cat-num { font-size: 19px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .list-title-cell { max-width: 320px; }
+</style>
+</head>
+<body data-page="tools-analytics">
+<noscript>
+  <div class="nojs-alert">错误：本页面需要启用JavaScript才能使用（页面头带、导航与页脚均由脚本渲染）。请在浏览器中启用JavaScript后刷新本页。</div>
+</noscript>
+<script src="/vendor/vue.global.prod.js"></script>
+<script src="/shared/shell.js"></script>
+
+<div id="page-app" v-cloak>
+<main>
+  <div class="page-content">
+    <h1>数据分析</h1>
+    <div class="section-status" :class="{ error: statusKind === 'error' }" v-html="statusHtml"></div>
+
+    <div class="toolbar">
+      <label>区间
+        <input type="date" v-model="dateFrom" aria-label="区间起始日期" :disabled="loading">
+        至
+        <input type="date" v-model="dateTo" aria-label="区间结束日期" :disabled="loading">
+      </label>
+      <label>粒度
+        <select v-model="granularity" aria-label="时间粒度" :disabled="loading">
+          <option value="day">按日</option>
+          <option value="week">按周</option>
+          <option value="month">按月</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="chart-row groups">
+      <div class="cat-cards" role="group" aria-label="按标签分组筛选">
+        <button v-for="c in groupList" :key="c.name" type="button" class="cat-card"
+                :class="{ on: groups.includes(c.name) }" :aria-pressed="groups.includes(c.name)"
+                :aria-label="'分组 ' + c.name + '，' + c.count + ' 页'" @click="toggleGroup(c.name)">
+          <span class="cat-name">{{ c.name }}</span>
+          <span class="cat-num" :style="{ color: c.color }">{{ c.count }}<span class="cat-check" v-if="groups.includes(c.name)" aria-hidden="true">✓</span></span>
+        </button>
+      </div>
+      <div class="chart-box">
+        <div class="chart-title">分组占比</div>
+        <div id="pie-chart" class="chart-canvas"></div>
+      </div>
+    </div>
+
+    <div class="chart-row">
+      <div class="chart-box">
+        <div class="chart-head"><div class="chart-title">分组随时间变化</div></div>
+        <div id="stack-chart" class="chart-canvas"></div>
+        <div class="chart-note" v-if="scanWarn">{{ scanWarn }}</div>
+      </div>
+      <div class="chart-box">
+        <div class="chart-head"><div class="chart-title">活跃用户</div></div>
+        <div id="active-chart" class="chart-canvas"></div>
+        <div class="chart-note" v-if="activeWarn">{{ activeWarn }}</div>
+      </div>
+    </div>
+
+    <div class="chart-box">
+      <div class="chart-title">{{ listTitle }}</div>
+      <div class="toolbar">
+        <label>排序
+          <select v-model="listSort" aria-label="分组清单排序" :disabled="loading">
+            <option value="created_at">创建时间（新→旧）</option>
+            <option value="rating">评分（高→低）</option>
+            <option value="rating_votes">评分人数（多→少）</option>
+          </select>
+        </label>
+      </div>
+      <div class="page-table-wrap">
+        <table class="data-table fixed" style="min-width:680px">
+          <thead>
+            <tr>
+              <th style="width:40%">标题</th>
+              <th class="num" style="width:9%">评分</th>
+              <th class="num" style="width:9%">票数</th>
+              <th style="width:14%">创建日期</th>
+              <th style="width:28%">标签</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in listRows" :key="r.id">
+              <td class="clip list-title-cell" :title="r.title || String(r.id)"><a :href="'/page.html?id=' + encodeURIComponent(r.id)">{{ r.title || r.id }}</a></td>
+              <td class="num">{{ r.rating == null ? "—" : fmtRating(r.rating) }}</td>
+              <td class="num">{{ r.rating_votes == null ? "—" : r.rating_votes }}</td>
+              <td>{{ fmtDate(r.created_at) }}</td>
+              <td class="clip" :title="(r.tags || []).join('、')">{{ (r.tags || []).join("、") || "—" }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="pager-row" v-if="listPages > 1">
+        <button class="btn ghost small" :disabled="listPage <= 1" aria-label="分组清单上一页" @click="listPage--">上一页</button>
+        <span>第 {{ listPage }} / {{ listPages }} 页</span>
+        <button class="btn ghost small" :disabled="listPage >= listPages" aria-label="分组清单下一页" @click="listPage++">下一页</button>
+      </div>
+      <div class="chart-note" v-if="listEmpty">{{ listEmpty }}</div>
+    </div>
+
+    <div class="chart-box">
+      <div class="chart-title">标签组合</div>
+      <div class="toolbar">
+        <input class="combo-input" type="text" v-model.trim="comboInput" placeholder="输入标签后回车"
+               aria-label="添加标签" :disabled="loading" @keyup.enter="addComboTag">
+        <button class="btn ghost small" :disabled="loading" @click="addComboTag">添加</button>
+        <label>匹配
+          <select v-model="comboMode" aria-label="标签匹配方式" :disabled="loading">
+            <option value="all">全部匹配</option>
+            <option value="any">任一匹配</option>
+          </select>
+        </label>
+        <button class="btn ghost small" :disabled="loading || !comboTags.length" @click="clearCombo">清空</button>
+      </div>
+      <div class="combo-tags" v-if="comboTags.length">
+        <span v-for="t in comboTags" :key="t" class="chip">{{ t }}<button type="button" class="chip-x"
+              title="移除该标签" :aria-label="'移除标签 ' + t" @click="removeComboTag(t)">×</button></span>
+      </div>
+      <div id="combo-series-chart" class="chart-canvas"></div>
+      <div class="chart-note" v-if="comboEmpty">{{ comboEmpty }}</div>
+    </div>
+
+  </div>
+</main>
+</div>
+
+<script type="module">
+/* ================================================================
+ * 站点数据分析（工具页；只读现有索引，零后端改动）
+ *
+ * 数据来源与请求预算（每次重算；查询一律走 shared/api.js 的业务函数）：
+ *   A. 全库扫描（id / 创建时间 / 标签）：scanPages({ fields }) 逐页拉全并给出完整性。
+ *      **禁止静默算窄**：轮数与是否拉全写进图下说明。
+ *   B. 活跃用户：getActiveUsers(buckets)，**口径固定 = 修订作者 ∪ 发帖人 ∪ 投票人**
+ *      （同一人只算一次，没有口径选择器——与参照站一致）：每个时间桶按来源各一条查询，
+ *      同属一次调用；客户端把返回的用户键并起来去重计数（投票按「观测到该票当前值的
+ *      那一天」分桶，同一口径）。桶数按粒度——按日 = 最近 60 天滚动；按周 / 按月
+ *      = **当前区间**按周（周一起）/ 月（1 日起）分桶。
+ *      请求体过大时缩窗、投票来源暂不可用时退回两源：都在 api.js 内处理，
+ *      本页只把结果里的标记拼成图下说明。
+ *   C. 分组按钮 / 分组占比 / 分组随时间 / 标签组合（新增 + 累计）
+ *      **全部客户端聚合**（0 请求），都吃 A 的数据：两张分组图按整个区间统计（不随筛选变化），
+ *      活跃用户是全站口径，标签组合随分组 / 标签筛选变化（改分组 / 标签不发请求）。
+ *   故每次重算的查询都经上面两个业务函数发出（A 分页时按轮递增，逐轮请求体极小；
+ *   B 的降级重试会多发 1 次）。
+ *
+ * 其他约定：筛选变化即重算（无需按钮，重算期间只保留最后一次）；图表监听
+ * rpc:themechange（用缓存数据重绘，0 请求）与 resize；日期一律 YYYY-MM-DD（北京日界）。
+ * ================================================================ */
+import {
+  loadClient, esc, fmtRating, fmtDate, errReason, localPreviewHint, debounce,
+} from "/shared/search.js";
+import { scanPages, getActiveUsers } from "/shared/api.js";
+import { renderChart, resizeAllCharts, chartTheme, beijingToday, beijingDay } from "/shared/tools.js";
+
+const LIST_PAGE_SIZE = 20;       // 分组清单每页条数
+const ACTIVE_DAYS = 60;          // 按日口径：最近 60 天滚动
+
+/* 分组 = 站点常用标签：前六项与 web/user.html 的 GENRES（用户明细「分类均值」六维）保持一致，
+   后面是专题标签（「非基准」= 寰宇余烬 + 非世界观，命中其一即算）。**改这里要同步 user.html 的
+   GENRES**（两处都只用标签名匹配）。注意：标签可叠加 → 一页可命中多个分组，各分组之和可能大于总页数。 */
+/* color = 该分组在两张图里的固定颜色（取图表默认调色板前 8 色，保持原有观感）。
+   图与左侧分组按钮**同源用这一个颜色**：按钮上的数字是什么颜色，它在这两张图里就是什么颜色。 */
+const GROUPS = [
+  { name: "翻译", tags: ["翻译"], color: "#5470c6" },
+  { name: "原创", tags: ["原创"], color: "#91cc75" },
+  { name: "项目", tags: ["rpc"], color: "#fac858" },
+  { name: "故事", tags: ["故事"], color: "#ee6666" },
+  { name: "艺作", tags: ["艺作"], color: "#73c0de" },
+  { name: "欢乐", tags: ["欢乐rpc"], color: "#3ba272" },
+  { name: "非基准", tags: ["寰宇余烬", "非世界观"], color: "#fc8452" },
+  { name: "卷帙", tags: ["卷帙"], color: "#9a60b4" },
+];
+const OTHER_GROUP = "其他（未命中分组）";
+const OTHER_COLOR = "#ea7ccc";
+/** 分组名 → 图表色（未命中分组的「其他」用 OTHER_COLOR） */
+function groupColor(name) {
+  const g = GROUPS.find((x) => x.name === name);
+  return g ? g.color : OTHER_COLOR;
+}
+/** 页面命中某分组？（分组内多个标签满足其一即可） */
+function inGroup(doc, group) {
+  const tags = doc.tags || [];
+  return group.tags.some((t) => tags.includes(t));
+}
+
+/* ---------- 日期工具（一律按北京日界的日期串运算，与展示口径一致） ---------- */
+function addDays(iso, n) {
+  const d = new Date(iso + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+function addMonths(iso, n) {
+  const d = new Date(iso + "T00:00:00Z");
+  d.setUTCMonth(d.getUTCMonth() + n);
+  return d.toISOString().slice(0, 10);
+}
+function mondayOf(iso) {
+  const d = new Date(iso + "T00:00:00Z");
+  return addDays(iso, -((d.getUTCDay() + 6) % 7));
+}
+function monthStartOf(iso) { return iso.slice(0, 8) + "01"; }
+
+/** 时间桶。week / month 一律按**当前区间**取自然周（周一起）/ 自然月。
+ *  日桶有两种口径：
+ *   · rolling = true —— 只有**活跃用户**图用：最近 ACTIVE_DAYS 天滚动（参照站同名口径，忽略区间）；
+ *   · rolling = false（两张分组图 / 标签组合）—— 严格按所选区间逐日建桶。 */
+function buildBuckets(granularity, from, to, today, rolling = false) {
+  const out = [];
+  if (granularity === "week") {
+    let cur = mondayOf(from);
+    const stop = addDays(mondayOf(to), 7);
+    while (cur < stop && out.length < 200) {
+      const next = addDays(cur, 7);
+      out.push({ start: cur, end: next, label: cur });
+      cur = next;
+    }
+    return out;
+  }
+  if (granularity === "month") {
+    let cur = monthStartOf(from);
+    const stop = addMonths(monthStartOf(to), 1);
+    while (cur < stop && out.length < 60) {
+      const next = addMonths(cur, 1);
+      out.push({ start: cur, end: next, label: cur });   // 月桶也用月初那天当节点标记（与日 / 周桶一致）
+      cur = next;
+    }
+    return out;
+  }
+  if (rolling) {
+    const start = addDays(today, -(ACTIVE_DAYS - 1));
+    for (let i = 0; i < ACTIVE_DAYS; i++) {
+      const d = addDays(start, i);
+      out.push({ start: d, end: addDays(d, 1), label: d });
+    }
+    return out;
+  }
+  // 区间内的每一天（上限 1500 天 ≈ 4 年，与周桶的 200 周上限同一量级，防呆而不静默截断常见区间）
+  let cur = from;
+  const stop = addDays(to, 1);
+  while (cur < stop && out.length < 1500) {
+    out.push({ start: cur, end: addDays(cur, 1), label: cur });
+    cur = addDays(cur, 1);
+  }
+  return out;
+}
+
+const app = Vue.createApp({
+  data() {
+    const today = beijingToday();
+    return {
+      dateFrom: addDays(today, -90),
+      dateTo: today,
+      granularity: "month",     // 默认按月
+      // 标签组合默认「全部匹配」
+      comboMode: "all",
+      comboTags: ["原创", "rpc"],   // 默认看这两个标签的组合（参照站默认也是两个）
+      comboInput: "",
+      groups: [],               // 选中的分组（空 = 全部）：**单选**（最多一个元素，见 toggleGroup）；只影响「分组清单」
+      listSort: "created_at",
+      listPage: 1,
+      listPageSize: LIST_PAGE_SIZE,
+      loading: false,
+      statusHtml: "",
+      statusKind: "",
+      client: null,
+      _all: [],                 // 全库扫描缓存
+      _scan: null,              // scanPages 结果（rounds/complete/note）
+      _active: null,            // 活跃窗口结果
+      _activeSeq: 0,
+      _pending: null,           // 重算期间又来了请求：记下要补的范围（local / full）
+      _scope: null,             // 待执行的重算范围（local = 只换分组 / 标签）
+    };
+  },
+  computed: {
+    granularityLabel() {
+      return this.granularity === "day" ? "日" : this.granularity === "week" ? "周" : "月";
+    },
+    /** 扫描没拉全时的提示（正常为空——口径说明不进界面） */
+    scanWarn() {
+      const s = this._scan;
+      if (!s || s.complete) return "";
+      return "数据可能不完整：" + (s.note || "仅统计到部分内容");
+    },
+    /** 当前区间内的页（未套分组 / 标签筛选） */
+    rangeDocs() {
+      return this._all.filter((r) => this.inRange(r));
+    },
+    /** 分组页数（当前区间；按配置顺序，不做排序——分组是站点既定分类） */
+    groupList() {
+      const docs = this.rangeDocs;
+      return GROUPS.map((g) => ({ name: g.name, color: g.color, count: docs.filter((r) => inGroup(r, g)).length }));
+    },
+    /** 命中任一选中分组的页（**只喂「分组清单」**） */
+    filteredDocs() {
+      const docs = this.rangeDocs;
+      if (!this.groups.length) return docs;
+      const pool = GROUPS.filter((g) => this.groups.includes(g.name));
+      return docs.filter((r) => pool.some((g) => inGroup(r, g)));
+    },
+    /** 标签组合：只看区间 + 自己的标签，**不受分组按钮影响**（它有自己的查询） */
+    comboDocs() {
+      if (!this.comboTags.length) return this.rangeDocs;
+      const want = this.comboTags;
+      return this.rangeDocs.filter((r) => {
+        const tags = r.tags || [];
+        return this.comboMode === "all"
+          ? want.every((t) => tags.includes(t))
+          : want.some((t) => tags.includes(t));
+      });
+    },
+    /** 分组清单标题：分组清单 · [类目名]（没选分组时就是全部） */
+    listTitle() {
+      return "分组清单 · " + (this.groups.length ? this.groups.join("、") : "全部");
+    },
+    listTotal() { return this.filteredDocs.length; },
+    listPages() { return Math.max(1, Math.ceil(this.listTotal / this.listPageSize)); },
+    listRows() {
+      const rows = [...this.filteredDocs];
+      const key = this.listSort;
+      rows.sort((a, b) => {
+        if (key === "rating") return (Number(b.rating) || 0) - (Number(a.rating) || 0)
+          || (Number(b.rating_votes) || 0) - (Number(a.rating_votes) || 0);
+        if (key === "rating_votes") return (Number(b.rating_votes) || 0) - (Number(a.rating_votes) || 0)
+          || (Number(b.rating) || 0) - (Number(a.rating) || 0);
+        return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+      });
+      const page = Math.min(this.listPage, this.listPages);
+      return rows.slice((page - 1) * this.listPageSize, page * this.listPageSize);
+    },
+    listEmpty() { return this.listTotal ? "" : "没有符合条件的页面"; },
+    /** 标签组合 0 命中提示：图会是空的，必须让用户知道不是坏了（正常为空） */
+    comboEmpty() {
+      if (!this.comboTags.length || this.comboDocs.length) return "";
+      return "没有符合条件的页面——可换标签或改匹配方式";
+    },
+    /** 活跃窗口的降级提示（缩窗 / 缺索引 / 投票源不可用；正常为空） */
+    activeWarn() {
+      const a = this._active;
+      if (!a) return "";
+      const parts = [];
+      if (a.missing) parts.push("暂无数据（显示0，非真实活跃数）");
+      if (a.windowNote) parts.push(a.windowNote);
+      return parts.join(" · ");
+    },
+    /** 标签组合的时间序列：按当前粒度分桶的「新增 + 累计」（累计含区间之前的历史命中页） */
+    comboSeries() {
+      const today = this.dateTo || beijingToday();
+      const buckets = buildBuckets(this.granularity, this.dateFrom || today, today, beijingToday());
+      const docs = this.comboDocs;
+      const baseline = this.comboBaseline();
+      const rows = buckets.map((b) => ({ label: b.label, start: b.start, end: b.end, added: 0, cumulative: 0 }));
+      const idxOf = new Map(rows.map((r, i) => [r.start, i]));
+      for (const d of docs) {
+        const day = beijingDay(d.created_at);
+        if (!day) continue;
+        const key = this.bucketStartOf(day);
+        const i = idxOf.get(key);
+        if (i != null) rows[i].added += 1;
+      }
+      let acc = baseline;
+      for (const r of rows) { acc += r.added; r.cumulative = acc; }
+      return rows;
+    },
+  },
+  methods: {
+    esc, fmtRating, fmtDate,
+    setStatus(text, kind) {
+      // 模板用 v-html 渲染 → 一律转义（文案含服务端错误正文）
+      this.statusHtml = esc(text);
+      this.statusKind = kind;
+    },
+    inRange(row) {
+      const d = beijingDay(row.created_at);
+      if (!d) return false;
+      if (this.dateFrom && d < this.dateFrom) return false;
+      if (this.dateTo && d > this.dateTo) return false;
+      return true;
+    },
+    /** 某个日期属于哪个桶（与 buildBuckets 同一口径） */
+    bucketStartOf(day) {
+      if (this.granularity === "week") return mondayOf(day);
+      if (this.granularity === "month") return monthStartOf(day);
+      return day;
+    },
+    /** 累计基线：区间之前（created_at < dateFrom）就已**命中本卡标签**的页数。
+     *  只看标签组合自身的标签与匹配方式，不受上方分组按钮影响。 */
+    comboBaseline() {
+      if (!this.dateFrom) return 0;
+      const want = this.comboTags;
+      let n = 0;
+      for (const r of this._all) {
+        const d = beijingDay(r.created_at);
+        if (!d || d >= this.dateFrom) continue;
+        const tags = r.tags || [];
+        const ok = !want.length ? true : (this.comboMode === "all"
+          ? want.every((t) => tags.includes(t))
+          : want.some((t) => tags.includes(t)));
+        if (ok) n += 1;
+      }
+      return n;
+    },
+    /** 分组按钮为单选：点选激活，再次点击同一按钮取消（回到「全部」）。
+     *  内部仍然存成**单元素数组**，下游（分组清单 / 标题 / 示例清单）不必跟着改。 */
+    toggleGroup(name) {
+      this.groups = this.groups.includes(name) ? [] : [name];
+      this.listPage = 1;
+    },
+    /** 输入框回车 / 「添加」都走这里：标签按原样收下（是否存在由结果说话，不做额外校验） */
+    addComboTag() {
+      const t = (this.comboInput || "").trim();
+      if (!t) return;
+      if (!this.comboTags.includes(t)) this.comboTags.push(t);
+      this.comboInput = "";
+    },
+    removeComboTag(t) {
+      const i = this.comboTags.indexOf(t);
+      if (i >= 0) this.comboTags.splice(i, 1);
+    },
+    clearCombo() { this.comboTags = []; this.comboInput = ""; },
+    /* ---------- A. 全库扫描 ---------- */
+    async ensureBase(force) {
+      if (!force && this._scan) return this._scan;
+      const scan = await scanPages({
+        // 时间用于分桶、标签用于分组 / 标签组合；title / rating / rating_votes 供「分组清单」；id 是翻页去重用的主键
+        fields: ["id", "title", "created_at", "tags", "rating", "rating_votes"],
+      });
+      this._all = scan.docs;
+      this._scan = scan;
+      return scan;
+    },
+    /* ---------- B. 活跃窗口（1 次业务函数调用；查询与渲染分离） ---------- */
+    async fetchActive() {
+      const my = ++this._activeSeq;
+      const today = beijingToday();
+      const from = this.dateFrom || addDays(today, -90);
+      const to = this.dateTo || today;
+      const buckets = buildBuckets(this.granularity, from, to, today, true);   // 活跃用户：按日 = 最近 60 天滚动
+      if (!buckets.length) {
+        // 区间非法（起始晚于结束）：不发空查询（引擎会 400），只给状态说明
+        this._active = { labels: [], data: [], windowNote: "", missing: "" };
+        return;
+      }
+      const granLabel = this.granularityLabel;   // 缩窗说明用调用时的粒度文案（请求返回前可能改过粒度）
+      const out = await getActiveUsers(buckets);
+      if (my !== this._activeSeq) return;
+      const kept = out.shrunk ? buckets.slice(buckets.length - out.shrunk) : buckets;
+      let windowNote = "";
+      if (out.shrunk) windowNote = "数据量较大，已缩短至 " + out.shrunk + " 个" + granLabel;
+      if (out.fallback) windowNote = (windowNote ? windowNote + "；" : "") + "投票来源暂不可用，活跃人数按修订 + 发帖统计";
+      this._active = {
+        labels: kept.map((b) => b.label), data: out.data,
+        windowNote,
+        missing: out.missing ? "暂无数据（显示0，非真实活跃数）" : "",
+      };
+    },
+    async renderActiveChart() {
+      const a = this._active;
+      if (!a) return;
+      const light = document.documentElement.getAttribute("data-theme") === "light";
+      const th = chartTheme(light);
+      await renderChart(document.getElementById("active-chart"), {
+        backgroundColor: "transparent",
+        tooltip: { trigger: "axis", textStyle: { color: th.textColor } },
+        grid: { left: 50, right: 16, top: 40, bottom: 40 },
+        xAxis: { type: "category", data: a.labels, axisLabel: { color: th.textColor } },
+        yAxis: { type: "value", splitLine: { lineStyle: { color: th.borderColor } }, axisLabel: { color: th.textColor } },
+        series: [{ name: "活跃用户", type: "line", areaStyle: {}, data: a.data }],
+      });
+      resizeAllCharts();
+    },
+    /* ---------- 分组占比 / 分组随时间变化（按整个区间统计，零额外请求） ---------- */
+    async renderBaseCharts() {
+      const light = document.documentElement.getAttribute("data-theme") === "light";
+      const th = chartTheme(light);
+      const inRange = this.rangeDocs;   // 两张图都按整个区间（不随筛选变化）
+      // 分组页数：标签可叠加 → 一页可计入多个分组；未命中任何分组的单列「其他」
+      const groupCounts = new Map(GROUPS.map((g) => [g.name, 0]));
+      let other = 0;
+      inRange.forEach((r) => {
+        const hit = GROUPS.filter((g) => inGroup(r, g));
+        if (!hit.length) other += 1;
+        hit.forEach((g) => groupCounts.set(g.name, groupCounts.get(g.name) + 1));
+      });
+      const pieData = [...groupCounts.entries()].filter(([, v]) => v > 0)
+        .map(([name, value]) => ({ name, value, itemStyle: { color: groupColor(name) } }));
+      if (other) pieData.push({ name: OTHER_GROUP, value: other, itemStyle: { color: OTHER_COLOR } });
+      await renderChart(document.getElementById("pie-chart"), {
+        backgroundColor: "transparent",
+        tooltip: { trigger: "item", textStyle: { color: th.textColor } },
+        // 图例只显示名字（数字已在左侧分组按钮上，重复没有必要；色块即分组色，与按钮数字同色）
+        legend: { type: "scroll", bottom: 0, textStyle: { color: th.textColor } },
+        series: [{
+          name: "分组", type: "pie", center: ["50%", "45%"], radius: ["34%", "60%"],
+          itemStyle: { borderColor: th.borderColor, borderWidth: 1 },
+          label: { color: th.textColor },
+          data: pieData,
+        }],
+      });
+      // 与标签组合同源：本地 buildBuckets 造桶、bucketStartOf 归桶，节点标记 = 该桶起始日
+      const today = beijingToday();
+      const buckets = buildBuckets(this.granularity, this.dateFrom || today, this.dateTo || today, today);
+      const indexByKey = new Map(buckets.map((b, i) => [b.start, i]));
+      const names = [...groupCounts.entries()].filter(([, v]) => v > 0).map(([n]) => n);
+      const seriesMap = new Map(names.map((c) => [c, new Array(buckets.length).fill(0)]));
+      inRange.forEach((r) => {
+        const iso = beijingDay(r.created_at);
+        if (!iso) return;
+        const idx = indexByKey.get(this.bucketStartOf(iso));
+        if (idx == null) return;
+        GROUPS.filter((g) => inGroup(r, g)).forEach((g) => {
+          if (seriesMap.has(g.name)) seriesMap.get(g.name)[idx] += 1;
+        });
+      });
+      const series = names.map((c) => ({
+        name: c, type: "line", stack: "总", areaStyle: {}, emphasis: { focus: "series" },
+        itemStyle: { color: groupColor(c) },   // 与饼图 / 左侧按钮同一个颜色
+        data: seriesMap.get(c),
+      }));
+      await renderChart(document.getElementById("stack-chart"), {
+        backgroundColor: "transparent",
+        tooltip: { trigger: "axis", textStyle: { color: th.textColor } },
+        legend: { type: "scroll", textStyle: { color: th.textColor } },
+        grid: { left: 50, right: 16, top: 40, bottom: 30 },
+        xAxis: { type: "category", data: buckets.map((b) => b.label), axisLabel: { color: th.textColor } },
+        yAxis: { type: "value", splitLine: { lineStyle: { color: th.borderColor } }, axisLabel: { color: th.textColor } },
+        series,
+      });
+      resizeAllCharts();
+    },
+    /* ---------- 标签组合：新增 / 累计序列（客户端聚合，零请求） ---------- */
+    async renderCombo() {
+      const light = document.documentElement.getAttribute("data-theme") === "light";
+      const th = chartTheme(light);
+      const seriesEl = document.getElementById("combo-series-chart");
+      if (!this.comboTags.length) {
+        const inst = window.echarts && window.echarts.getInstanceByDom(seriesEl);
+        if (inst) inst.clear();
+        return;
+      }
+      const rows = this.comboSeries;
+      await renderChart(seriesEl, {
+        backgroundColor: "transparent",
+        tooltip: { trigger: "axis", textStyle: { color: th.textColor } },
+        legend: { textStyle: { color: th.textColor } },
+        grid: { left: 50, right: 50, top: 40, bottom: 40 },
+        // 桶多（按日 ≈60 个）时交给引擎抽稀标签
+        xAxis: { type: "category", data: rows.map((r) => r.label), axisLabel: { color: th.textColor } },
+        yAxis: [
+          { type: "value", name: "新增", splitLine: { lineStyle: { color: th.borderColor } }, axisLabel: { color: th.textColor } },
+          { type: "value", name: "累计", splitLine: { show: false }, axisLabel: { color: th.textColor } },
+        ],
+        series: [
+          { name: "新增", type: "bar", data: rows.map((r) => r.added), itemStyle: { color: th.accent } },
+          { name: "累计", type: "line", yAxisIndex: 1, data: rows.map((r) => r.cumulative), itemStyle: { color: "#a855f7" } },
+        ],
+      });
+      resizeAllCharts();
+    },
+    /* ---------- 重算调度 ----------
+     * 范围分两档：full = 区间 / 粒度变了，要重取活跃窗口（1 次业务函数调用）；
+     * local = 只换了分组 / 标签——整段都是客户端聚合（0 请求），活跃窗口与两张分组图
+     * 不受影响，无需重画。重算期间又来的请求只保留最宽的一次（local 让位给 full）。 */
+    schedule(scope) {
+      this.listPage = 1;   // 区间 / 粒度 / 分组一变，列表回到第一页
+      if (scope === "full" || !this._scope) this._scope = scope === "full" ? "full" : "local";
+      if (!this._debounced) {
+        this._debounced = debounce(() => {
+          const s = this._scope || "full";
+          this._scope = null;
+          this.recompute(false, s);
+        }, 250);
+      }
+      this._debounced();
+    },
+    async recompute(force, scope) {
+      if (!this.client) return;
+      const s = force ? "full" : (scope || "full");
+      if (this.loading) {
+        this._pending = this._pending === "full" || s === "full" ? "full" : "local";
+        return;
+      }
+      this.loading = true;
+      this.setStatus("加载中…", "searching");
+      try {
+        await this.ensureBase(!!force);
+        if (s === "full") {
+          await this.renderBaseCharts();
+          await this.fetchActive();
+          await this.renderActiveChart();
+        }
+        await this.renderCombo();
+        // 状态行只报「加载中 / 出错」；统计范围、区间页数、筛选摘要这些都是用户不需要知道的解释，
+        // 一律不进界面（降级提示各自挂在对应图表下：scanWarn / activeWarn）
+        this.setStatus("", "");
+      } catch (err) {
+        this.setStatus(localPreviewHint(errReason(err)), "error");
+      } finally {
+        this.loading = false;
+        const next = this._pending;
+        this._pending = null;
+        if (next) this.recompute(false, next);
+      }
+    },
+  },
+  watch: {
+    // 区间 / 粒度会改变活跃窗口与分桶 → full；分组与标签只影响客户端聚合 → local
+    dateFrom() { this.schedule("full"); },
+    dateTo() { this.schedule("full"); },
+    granularity() { this.schedule("full"); },
+    comboMode() { this.schedule("local"); },
+    comboTags: { handler() { this.schedule("local"); }, deep: true },
+    groups: { handler() { this.schedule("local"); }, deep: true },
+  },
+});
+
+const vm = app.mount("#page-app");
+
+(async function init() {
+  try {
+    const client = await loadClient();
+    vm.client = Vue.markRaw(client);
+    window.RPCShell.setClient(client);
+    // 主题切换 / 窗口缩放都要重绘图表：全部用缓存数据，0 请求
+    const redraw = () => {
+      vm.renderBaseCharts().catch((err) => vm.setStatus(localPreviewHint(errReason(err)), "error"));
+      vm.renderActiveChart().catch((err) => vm.setStatus(localPreviewHint(errReason(err)), "error"));
+      vm.renderCombo().catch((err) => vm.setStatus(localPreviewHint(errReason(err)), "error"));
+    };
+    window.addEventListener("resize", () => resizeAllCharts());
+    window.addEventListener("rpc:themechange", redraw);
+    vm.recompute(true);
+  } catch (err) {
+    console.error("[analytics] 初始化失败：", err);
+    vm.setStatus("搜索功能加载失败，请刷新页面重试", "error");
+  }
+})();
+</script>
+</body>
+</html>

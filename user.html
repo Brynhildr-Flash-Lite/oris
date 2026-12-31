@@ -1,0 +1,1140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>用户明细 - ORIS</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="stylesheet" href="/common.css">
+<style>
+  /* 用户档案私有样式；共享样式见 common.css */
+  .guide { text-align: center; padding: 48px 16px; color: var(--muted); }
+  .guide a { color: var(--accent-bright); }
+  .guide code { background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 1px 6px; }
+
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--accent-bright); border-top-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: -2px; margin-right: 6px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .page-card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px 20px; margin-bottom: 16px; }
+  .page-card h2 { font-size: 130%; color: var(--heading); margin-bottom: 10px; }
+
+  .page-head h1 { overflow-wrap: anywhere; margin-bottom: 2px; }   /* 字号 / 配色 / 下划线一律走 common.css 的 .page-content h1 */
+  .page-head .page-meta { font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+  .page-head-row { display: flex; align-items: center; gap: 12px; }
+  .page-head-main { min-width: 0; flex: 1 1 auto; }
+  .page-avatar { width: 56px; height: 56px; border-radius: var(--radius); object-fit: cover; flex: 0 0 auto; background: var(--panel); border: 1px solid var(--border); box-sizing: border-box; }
+
+  /* 核心指标卡：固定 4×2 八格（宽屏 4 列、窄屏 2 列）——scpper-cn tile 式：
+     等宽小块、不拉伸填充，杜绝「4+1 孤儿格」 */
+  .page-metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 14px 0 0; }
+  @media (max-width: 720px) {
+    .page-metrics { grid-template-columns: repeat(2, 1fr); }
+  }
+  .page-metric { background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 6px; text-align: center; min-width: 0; }
+  .page-metric-label { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .page-metric-value { font-size: 18px; color: var(--title); font-weight: 700; overflow-wrap: anywhere; }
+
+  /* 首次/最近活动芯片：标题 / 时间 / 类型·链接 / 内容（三行缩略），横向并列 */
+  .page-activity { display: flex; gap: 10px; margin-bottom: 12px; }
+  .page-act-pill { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-start; align-items: center; gap: 2px; text-align: center; padding: 8px 12px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--panel-2); }
+  .page-activity-label { font-size: 12px; color: var(--muted); }
+  .page-act-date { font-size: 12px; color: var(--muted); }
+  .page-act-type { font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+  .page-act-type a { color: var(--heading); text-decoration: none; }
+  .page-act-type a:hover { color: var(--accent-bright); text-decoration: underline; }
+  .page-act-content { max-width: 100%; font-size: 12px; line-height: 1.5; color: var(--muted); overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+  .dir-up { color: #A3BE8C; font-weight: 700; }
+  .dir-down { color: #BF616A; font-weight: 700; }
+  .dir-mid { color: var(--muted); font-weight: 700; }
+
+  /* ① 概览卡内部两栏：左 = 活动芯片+八格，右 = 分类均值大芯片（与活动芯片平行；宽屏 5:3、窄屏 ≤720px 堆叠） */
+  /* 左栏高度 = 活动芯片 + 八格两行；align-items:center 使分类均值芯片中心恰好
+     落在「首次活动顶端 → 相对星数行底端」的中点（八格第二行即最后一行） */
+  .page-mid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 3fr); gap: 16px; align-items: center; margin-top: 12px; }
+  .page-mid-left { min-width: 0; }
+  .page-genres-card { min-width: 0; background: var(--panel-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; }
+  .page-genres-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .page-genres-card h2 { font-size: 12px; color: var(--muted); font-weight: 400; }
+  /* 列表/雷达切换：本站分段按钮风格（同 .tab-bar：透明底、细边框、激活态 panel 底 + 标题色） */
+  .page-list-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+  .page-list-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .page-list-head h2 { margin-bottom: 0; }
+  .page-genres-tabs, .page-filter-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+  .genre-tab { font-family: inherit; font-size: 12px; padding: 2px 10px; border-radius: var(--radius); border: 1px solid var(--border); background: transparent; color: var(--muted); cursor: pointer; }
+  .genre-tab:hover { color: var(--title); border-color: var(--accent-bright); }
+  .genre-tab.active { background: var(--panel); color: var(--title); border-color: var(--border); }
+  .page-genre-radar { height: 220px; }
+  @media (max-width: 720px) {
+    /* 移动端：不再平行——单列堆叠，分类均值自然落到概览卡最下方 */
+    .page-mid { grid-template-columns: minmax(0, 1fr); align-items: start; }
+  }
+  /* 分类均值：排行列表（scpper-cn 列表视图同款：左「体裁 (数量)」右「平均评分」） */
+  .page-genre-row { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; border-radius: var(--radius); }
+  .page-genre-row:hover { background: var(--panel); }
+  .page-genre-name { font-size: 14px; color: var(--text); }
+  .page-genre-count { font-size: 12px; color: var(--muted); }
+  .page-genre-avg { font-size: 14px; font-weight: 700; color: var(--title); }
+
+  .page-note { font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .page-placeholder { color: var(--muted); font-size: 13px; padding: 8px 0; }
+  .page-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+  /* 表格包裹/固定列宽/省略策略统一在 common.css（方案 B） */
+  .page-stars { color: var(--highlight); letter-spacing: 1px; }
+  .page-trend-chart { width: 100%; height: 240px; }
+  .page-heat-chart { width: 100%; height: 200px; }
+  /* 热力图移动端：固定最小宽度 + 横向滚动（scpper 同款：单元格不压缩）；桌面无滚动条 */
+  @media (max-width: 720px) {
+    .page-heat-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    .page-heat-wrap .page-heat-chart { width: 760px; }
+  }
+  .page-deleted-tag { font-size: 11px; color: var(--bad-fg); margin-left: 6px; }
+  /* 页面/最近编辑/最近投票链接：沿用排行/统计标题链接配色（拒绝默认超链接亮蓝） */
+  .data-table a { color: var(--heading); text-decoration: none; }
+  .data-table a:hover { color: var(--accent-bright); text-decoration: underline; }
+</style>
+</head>
+<body data-page="user">
+<noscript>
+  <div class="nojs-alert">错误：本页面需要启用JavaScript才能使用（页面头带、导航与页脚均由脚本渲染）。请在浏览器中启用JavaScript后刷新本页。</div>
+</noscript>
+<script src="/vendor/vue.global.prod.js"></script>
+<script src="/shared/shell.js"></script>
+
+<div id="page-app" v-cloak>
+<main>
+  <div class="page-content">
+    <!-- 引导态：无 id 且无 name -->
+    <div v-if="!rawId && !name" class="guide">
+      <p>未指定用户。请从站内作者链接进入，或直接访问 <code>/user.html?id=用户ID</code>。</p>
+      <p style="margin-top: 8px">兼容入口：<code>/user.html?name=用户名</code>。</p>
+      <p style="margin-top: 8px">示例：<a href="/user.html?id=1466916186">/user.html?id=1466916186</a></p>
+    </div>
+    <!-- 无效 id -->
+    <div v-else-if="rawId && invalidId" class="guide">
+      <p>无效用户ID：<code>{{ rawId }}</code> 仅接受纯数字。</p>
+      <p style="margin-top: 8px"><a href="/">返回首页</a></p>
+    </div>
+    <template v-else>
+      <div class="section-status" :class="{ error: statusKind === 'error' }">
+        <span v-if="loading" class="spinner" aria-hidden="true"></span><span v-html="statusHtml"></span>
+      </div>
+      <!-- 用户尚未收录（rpc_users 缺失：索引不存在，而非无命中） -->
+      <div v-if="userIndexMissing && !loading && finished" class="guide">
+        <p>用户内容尚未收录，稍后重试。</p>
+        <p style="margin-top: 8px"><a href="/">返回首页</a></p>
+      </div>
+      <!-- 用户不存在（id 无命中 / name 解析不到） -->
+      <div v-else-if="userMissing && !loading && finished" class="guide">
+        <p>用户 <code>{{ rawId || name }}</code> 不存在或未收录。</p>
+        <p style="margin-top: 8px"><a href="/">返回首页</a></p>
+      </div>
+      <template v-else-if="user">
+        <!-- ① 页面概览卡：身份全宽在上；下方两栏 = 左（活动芯片+八格）/ 右（分类均值大芯片，与活动芯片平行） -->
+          <section class="page-card page-head">
+            <div class="page-head-row">
+              <img v-if="avatarUrl" class="page-avatar" :src="avatarUrl" alt=""
+                   width="56" height="56" loading="lazy" decoding="async" referrerpolicy="no-referrer"
+                   @error="avatarFailed = true">
+              <div class="page-head-main">
+                <h1>{{ user.wikidot_name || ('用户 ' + userId) }}</h1>
+                <div class="page-meta">
+                  <span>ID {{ userId }}</span>
+                  <span class="state-badge" v-if="user.deleted === 1">已注销</span>
+                </div>
+              </div>
+            </div>
+            <div class="page-mid">
+            <div class="page-mid-left">
+            <div class="page-activity" v-if="firstAct || lastAct">
+              <span class="page-act-pill" v-if="firstAct">
+                <span class="page-activity-label">首次活动</span>
+                <span class="page-act-date">{{ fmtDate(firstAct.date) }}</span>
+                <span class="page-act-type">
+                  <template v-if="firstAct.kind === 'vote'">投票 · <a :href="'/page.html?id=' + encodeURIComponent(firstAct.pageId)">{{ pageNameOf(firstAct.pageId) }}</a></template>
+                  <template v-else-if="firstAct.kind === 'post'">讨论串 · <a :href="'/forum-thread.html?tid=' + encodeURIComponent(firstAct.threadId)">{{ firstAct.threadTitle || ('主题 #' + firstAct.threadId) }}</a></template>
+                  <template v-else>{{ firstAct.kind === 'create' ? '页面创建' : '编辑内容' }} · <a :href="'/page.html?id=' + encodeURIComponent(firstAct.pageId)">{{ pageNameOf(firstAct.pageId) }}</a></template>
+                </span>
+                <span class="page-act-content">
+                  <template v-if="firstAct.kind === 'vote'"><span :class="dirClass(firstAct.dir)">{{ firstAct.value }}★</span></template>
+                  <template v-else-if="firstAct.kind === 'post'">{{ firstAct.excerpt || '—' }}</template>
+                  <template v-else>{{ firstAct.kind === 'create' ? (firstAct.pageText || '—') : (firstAct.comment || '—') }}</template>
+                </span>
+              </span>
+              <span class="page-act-pill" v-if="lastAct">
+                <span class="page-activity-label">最近活动</span>
+                <span class="page-act-date">{{ fmtDate(lastAct.date) }}</span>
+                <span class="page-act-type">
+                  <template v-if="lastAct.kind === 'vote'">投票 · <a :href="'/page.html?id=' + encodeURIComponent(lastAct.pageId)">{{ pageNameOf(lastAct.pageId) }}</a></template>
+                  <template v-else-if="lastAct.kind === 'post'">讨论串 · <a :href="'/forum-thread.html?tid=' + encodeURIComponent(lastAct.threadId)">{{ lastAct.threadTitle || ('主题 #' + lastAct.threadId) }}</a></template>
+                  <template v-else>{{ lastAct.kind === 'create' ? '页面创建' : '编辑内容' }} · <a :href="'/page.html?id=' + encodeURIComponent(lastAct.pageId)">{{ pageNameOf(lastAct.pageId) }}</a></template>
+                </span>
+                <span class="page-act-content">
+                  <template v-if="lastAct.kind === 'vote'"><span :class="dirClass(lastAct.dir)">{{ lastAct.value }}★</span></template>
+                  <template v-else-if="lastAct.kind === 'post'">{{ lastAct.excerpt || '—' }}</template>
+                  <template v-else>{{ lastAct.kind === 'create' ? (lastAct.pageText || '—') : (lastAct.comment || '—') }}</template>
+                </span>
+              </span>
+            </div>
+            <div class="page-metrics">
+              <div class="page-metric">
+                <div class="page-metric-label">创建页数</div>
+                <div class="page-metric-value">{{ pagesTotal == null ? '—' : pagesTotal }}</div>
+              </div>
+              <div class="page-metric">
+                <div class="page-metric-label">编辑数</div>
+                <div class="page-metric-value">{{ revTotal == null ? '—' : revTotal }}</div>
+              </div>
+              <div class="page-metric">
+                <div class="page-metric-label">投出票数</div>
+                <div class="page-metric-value">{{ votesTotal == null ? '—' : votesTotal }}</div>
+              </div>
+              <div class="page-metric" title="全部页面评分按票数加权平均">
+                <div class="page-metric-label">加权平均分</div>
+                <div class="page-metric-value">{{ avgRating != null ? avgRating.toFixed(2) : '—' }}</div>
+              </div>
+              <div class="page-metric" title="1★=-2、2★=-1、3★=0、4★=+1、5★=+2">
+                <div class="page-metric-label">相对星数</div>
+                <div class="page-metric-value">{{ relStars != null ? relStars : '—' }}</div>
+              </div>
+              <div class="page-metric" title="全部页面中的最高平均分">
+                <div class="page-metric-label">最高评分</div>
+                <div class="page-metric-value">{{ maxRating != null ? maxRating.toFixed(2) : '—' }}</div>
+              </div>
+              <div class="page-metric" title="4~5★ 正 · 3★ 中性 · 1~2★ 负">
+                <div class="page-metric-label">投票比值</div>
+                <div class="page-metric-value">{{ voteRatio != null ? voteRatio.hi + '/' + voteRatio.mid + '/' + voteRatio.lo : '—' }}</div>
+              </div>
+              <div class="page-metric" title="近一年有编辑或投票的日期数">
+                <div class="page-metric-label">活跃天数</div>
+                <div class="page-metric-value">{{ activeDays }}</div>
+              </div>
+            </div>
+          </div>
+          <div class="page-genres-card" v-if="genreList.length">
+            <div class="page-genres-head">
+              <h2>分类均值</h2>
+              <div class="page-genres-tabs">
+                <button type="button" class="genre-tab" :class="{ active: genreView === 'list' }" @click="switchGenreView('list')">列表</button>
+                <button type="button" class="genre-tab" :class="{ active: genreView === 'radar' }" @click="switchGenreView('radar')">雷达</button>
+              </div>
+            </div>
+            <div class="page-genre-rows" v-show="genreView === 'list'">
+              <div class="page-genre-row" v-for="g in genreList" :key="g.label"
+                   :title="siteGenreAvg[g.label] != null ? ('站点均值 ' + siteGenreAvg[g.label].toFixed(2)) : '站点均值 —'">
+                <span class="page-genre-name">{{ g.label }} <span class="page-genre-count">({{ g.count }})</span></span>
+                <span class="page-genre-avg">{{ g.avg != null ? g.avg : '—' }}</span>
+              </div>
+            </div>
+            <div class="page-genre-radar" v-show="genreView === 'radar'"></div>
+          </div>
+            </div>
+          </section>
+
+        <!-- ③ 评分趋势（双轴：加权平均分 + 相对星数） -->
+        <section class="page-card">
+          <h2>评分趋势<span v-if="trendWeekly" class="page-note" style="font-weight: normal; margin-left: 8px">按周聚合</span></h2>
+          <p v-if="!trendOk" class="page-placeholder">尚未收录</p>
+          <template v-else-if="trendPoints.length > 0">
+            <div class="chart-canvas page-trend-chart" aria-label="评分趋势双轴图"></div>
+          </template>
+          <p v-else class="page-placeholder">暂无评分快照</p>
+        </section>
+
+        <!-- ④ 活跃度热力图 -->
+        <section class="page-card">
+          <h2>活跃度</h2>
+          <p v-if="!heatOk" class="page-placeholder">尚未收录</p>
+          <template v-else-if="heatDays.length">
+            <div class="page-heat-wrap"><div class="chart-canvas page-heat-chart" aria-label="活跃度热力图"></div></div>
+            <p class="page-note">编辑与投票合计的日活跃（最近一年）；悬停查看拆分</p>
+            <p v-if="heatNote" class="page-note">{{ heatNote }}</p>
+          </template>
+          <p v-else class="page-placeholder">暂无活跃记录<span v-if="heatNote">（{{ heatNote }}）</span></p>
+        </section>
+
+        <!-- ⑤ 页面创建（scpper-cn 同款四页签：全部页面/原创/翻译/其他） -->
+        <section class="page-card">
+          <div class="page-list-head">
+            <h2>页面创建</h2>
+            <div class="page-list-controls">
+              <div class="page-filter-tabs">
+                <button type="button" class="genre-tab" :class="{ active: pageTab === 'all' }" @click="switchPageTab('all')">全部页面</button>
+                <button type="button" class="genre-tab" :class="{ active: pageTab === 'original' }" @click="switchPageTab('original')">原创</button>
+                <button type="button" class="genre-tab" :class="{ active: pageTab === 'translation' }" @click="switchPageTab('translation')">翻译</button>
+                <button type="button" class="genre-tab" :class="{ active: pageTab === 'other' }" @click="switchPageTab('other')">其他</button>
+              </div>
+              <div class="page-filter-tabs">
+                <button type="button" class="genre-tab" :class="{ active: pageSort === 'time' }" @click="switchPageSort('time')">时间</button>
+                <button type="button" class="genre-tab" :class="{ active: pageSort === 'score' }" @click="switchPageSort('score')">分数</button>
+              </div>
+              <div class="page-filter-tabs">
+                <button type="button" class="genre-tab" :class="{ active: pageOrder === 'desc' }" @click="switchPageOrder('desc')">降序</button>
+                <button type="button" class="genre-tab" :class="{ active: pageOrder === 'asc' }" @click="switchPageOrder('asc')">升序</button>
+              </div>
+            </div>
+          </div>
+          <p v-if="!pagesOk" class="page-placeholder">尚未收录</p>
+          <template v-else-if="pageDocs.length">
+            <div class="page-table-wrap"><table class="data-table fixed" style="min-width:560px">
+              <thead><tr><th style="width:9.5em">创建</th><th style="width:16em">标题</th><th style="width:4.5em">评分</th><th style="width:4em">票数</th></tr></thead>
+              <tbody>
+                <tr v-for="p in pageDocs" :key="p.id">
+                  <td>{{ p.created_at ? fmtDate(p.created_at) : '—' }}</td>
+                  <td class="clip"><a :href="'/page.html?id=' + encodeURIComponent(p.id)" v-html="p.title ? esc(p.title) : '(无标题)'"></a></td>
+                  <td>{{ p.rating != null ? fmtRating(p.rating) : '—' }}</td>
+                  <td>{{ p.rating_votes != null ? p.rating_votes : '—' }}</td>
+                </tr>
+              </tbody>
+            </table></div>
+            <div class="page-pager">
+              <span v-if="pagesTotal != null">第 {{ pageOffset + 1 }}–{{ Math.min(pageOffset + pageSize, pagesTotal) }} 条 / 共 {{ pagesTotal }} 条</span>
+              <button type="button" class="btn small ghost" :disabled="pageLoading || pageOffset === 0" @click="loadPages(pageOffset - pageSize)">上一页</button>
+              <button type="button" class="btn small ghost" :disabled="pageLoading || pagesTotal == null || pageOffset + pageSize >= pagesTotal" @click="loadPages(pageOffset + pageSize)">下一页</button>
+            </div>
+          </template>
+          <p v-else class="page-placeholder">暂无页面</p>
+        </section>
+
+        <!-- ⑥ 最近编辑 -->
+        <section class="page-card">
+          <h2>最近编辑</h2>
+          <p v-if="!revsOk" class="page-placeholder">尚未收录</p>
+          <template v-else-if="revs.length">
+            <div class="page-table-wrap"><table class="data-table fixed" style="min-width:620px">
+              <thead><tr><th style="width:8.5em">日期</th><th style="width:14em">页面</th><th style="width:10em">动作</th><th style="width:16em">注解</th></tr></thead>
+              <tbody>
+                <tr v-for="r in revs" :key="r.revision_id">
+                  <td>{{ r.date_time ? fmtDate(r.date_time) : '—' }}</td>
+                  <td class="clip"><a :href="'/page.html?id=' + encodeURIComponent(r.page_id)">{{ pageNameOf(r.page_id) }}</a></td>
+                  <td class="clip" :title="Array.isArray(r.actions) ? r.actions.join('') : r.actions">{{ actionsText(r.actions) }}</td>
+                  <td class="clip">{{ r.comments || '—' }}</td>
+                </tr>
+              </tbody>
+            </table></div>
+            <div class="page-pager">
+              <span v-if="revTotal != null">第 {{ revOffset + 1 }}–{{ Math.min(revOffset + revSize, revTotal) }} 条 / 共 {{ revTotal }} 条</span>
+              <button type="button" class="btn small ghost" :disabled="revLoading || revOffset === 0" @click="loadRevs(revOffset - revSize)">上一页</button>
+              <button type="button" class="btn small ghost" :disabled="revLoading || revTotal == null || revOffset + revSize >= revTotal" @click="loadRevs(revOffset + revSize)">下一页</button>
+            </div>
+          </template>
+          <p v-else class="page-placeholder">暂无修订记录</p>
+        </section>
+
+        <!-- ⑦ 最近投票 -->
+        <section class="page-card">
+          <h2>最近投票</h2>
+          <p v-if="!votesOk" class="page-placeholder">尚未收录</p>
+          <template v-else-if="votes.length">
+            <div class="page-table-wrap"><table class="data-table fixed">
+              <thead><tr><th style="width:8em">时间</th><th style="width:12em">页面</th><th style="width:8em">票值</th></tr></thead>
+              <tbody>
+                <tr v-for="v in votePage" :key="v.id">
+                  <td>{{ voteTimeOf(v) }}</td>
+                  <td class="clip"><a :href="'/page.html?id=' + encodeURIComponent(v.page_id)">{{ pageNameOf(v.page_id) }}</a></td>
+                  <td class="clip"><span class="page-stars">{{ starsOf(v.value) }}</span><span v-if="v.deleted === 1" class="page-deleted-tag">已注销</span></td>
+                </tr>
+              </tbody>
+            </table></div>
+            <div class="page-pager">
+              <span v-if="sortedVotes.length">第 {{ voteOffset + 1 }}–{{ Math.min(voteOffset + voteSize, sortedVotes.length) }} 条 / 共 {{ sortedVotes.length }} 条</span>
+              <button type="button" class="btn small ghost" :disabled="voteOffset === 0" @click="loadVotes(voteOffset - voteSize)">上一页</button>
+              <button type="button" class="btn small ghost" :disabled="voteOffset + voteSize >= sortedVotes.length" @click="loadVotes(voteOffset + voteSize)">下一页</button>
+            </div>
+          </template>
+          <p v-else class="page-placeholder">暂无投票</p>
+        </section>
+
+        <!-- ⑧ 最近发帖（scpper-cn 列表行风格：时间 | 讨论串链接 | 内容摘要；分页 10 条/页） -->
+        <section class="page-card">
+          <h2>最近发帖</h2>
+          <p v-if="!postOk" class="page-placeholder">尚未收录</p>
+          <template v-else-if="posts.length">
+            <div class="page-table-wrap"><table class="data-table fixed" style="min-width:560px">
+              <thead><tr><th style="width:8.5em">时间</th><th style="width:16em">讨论串</th><th style="width:18.5em">内容</th></tr></thead>
+              <tbody>
+                <tr v-for="p in posts" :key="p.id">
+                  <td>{{ p.created_at ? fmtDate(p.created_at) : '—' }}</td>
+                  <td class="clip"><a :href="'/forum-thread.html?tid=' + encodeURIComponent(p.thread_id)">{{ threadTitleOf(p.thread_id) }}</a></td>
+                  <td class="clip">{{ postExcerpt(p) }}</td>
+                </tr>
+              </tbody>
+            </table></div>
+            <div class="page-pager">
+              <span v-if="postTotal != null">第 {{ postOffset + 1 }}–{{ Math.min(postOffset + postSize, postTotal) }} 条 / 共 {{ postTotal }} 条</span>
+              <button type="button" class="btn small ghost" :disabled="postLoading || postOffset === 0" @click="loadPosts(postOffset - postSize)">上一页</button>
+              <button type="button" class="btn small ghost" :disabled="postLoading || postTotal == null || postOffset + postSize >= postTotal" @click="loadPosts(postOffset + postSize)">下一页</button>
+            </div>
+          </template>
+          <p v-else class="page-placeholder">暂无发帖</p>
+        </section>
+      </template>
+    </template>
+  </div>
+</main>
+</div>
+
+<script type="module">
+/* ================================================================
+ * 用户档案（user.html?id=<user_id>，?name= 兼容入口；无构建 Vue 化，对标 Scpper 用户页）
+ * - 查询一律走 shared/api.js 的业务函数（页面里不出现索引名 / 查询字段 / 过滤 / 排序）：
+ *   ① getUserOverview(userId, opts)：首屏聚合 —— 资料 / 修订首页 / 作品首页 / 活跃度数据源
+ *      （编辑 + 投票） / 体裁面元 / 首次活动（最早修订） / 首次与最近帖文 / 站点体裁均值 /
+ *      发帖首页 / 全站最新一档投票快照日期，一次调用 = 一次请求
+ *   ② getUserVotes(userId, offset)：逐票 1000/批循环拉取（投票比值与最近投票；受 MeiliSearch 默认 maxTotalHits=1000 上限，offset + limit > 1000 之后不再返回；0.2 再处理）
+ *   ③ getUserEditActivity / getUserVoteActivity：活跃度数据源单次上限内拉不满时全量补扫
+ *   ④ getUserTrendPages(userId) + getPageScoreTrend(pageIds)：评分趋势二次查询
+ *      （页面 id/rating/rating_votes/tags 取全 → 作品评分快照按 id ≤200/批取全并合并，都在函数内）
+ *   ⑤ getThreadsByIds(ids, limit) / getPageExcerpts(ids)：最近发言主题标题、创建页正文摘要回填
+ *   ⑥ getUserPages / getUserRevisions / getUserPosts：三个列表的分页（过滤 / 排序 / limit / offset 在函数内）
+ *   ⑦ getPageNames(ids)：页面名回填（id → 标题 / 全名；≤200/批分批在函数内）
+ * - 评分趋势：客户端按页前向填充、按日聚合双轴
+ *   （加权平均分 Σ(r×v)/Σv + 相对星数 Σ(r−3)×v；斜线；X 轴同年 MM-DD / 跨年
+ *   YYYY-MM；>365 天按周聚合 + 角标；末点「今天」实时聚合、聚合后单独追加；
+ *   值未变的冗余节点不画）
+ * - 活跃度热力图：ECharts calendar heatmap，编辑+投票行计数，tooltip 拆分
+ * - ?name=：getUserByName 解析 → user_id 加载
+ * - 删号账户：deleted=1 → 「已注销」徽章；最后已知名照常显示；id 永不抹除
+ * ================================================================ */
+import {
+  loadClient, esc, fmtDate, fmtRating,
+  errReason, localPreviewHint, missingIndexesOf, actionsText,
+} from "/shared/search.js";
+import {
+  getUserByName, getUserOverview, getUserVotes, getThreadsByIds, getPageExcerpts,
+  getUserEditActivity, getUserVoteActivity, getUserTrendPages, getPageScoreTrend,
+  getUserPages, getUserRevisions, getUserPosts, getPageNames,
+} from "/shared/api.js";
+import { renderChart, chartTheme, resizeAllCharts, chartDateLabel, weeklyAggregate, voteTimeLabel, VOTE_TIME_CUTOFF, beijingToday, beijingDay, beijingYearWindow, mergeVoteDays } from "/shared/tools.js";
+
+const GENRES = [
+  { label: "翻译", tags: ["翻译"] },
+  { label: "原创", tags: ["原创"] },
+  { label: "项目", tags: ["rpc"] },
+  { label: "故事", tags: ["故事"] },
+  { label: "艺作", tags: ["艺作"] },
+  { label: "欢乐", tags: ["欢乐rpc"] },
+];
+
+const app = Vue.createApp({
+  data() {
+    const sp = new URLSearchParams(location.search);
+    const rawId = sp.get("id") ?? "";
+    return {
+      rawId,
+      name: sp.get("name") ?? "",
+      invalidId: rawId !== "" && !/^\d+$/.test(rawId),
+      pageSize: 10,
+      revSize: 10,
+      voteSize: 10,
+      postSize: 10,   // 全部翻页列表统一 10 条/页
+      pageTab: "all",   // 页面创建过滤：all 全部页面 / original 原创 / translation 翻译 / other 其他
+      pageSort: "time",   // 页面创建排序键：time 时间 / score 分数
+      pageOrder: "desc",  // 页面创建排序方向：desc 降序 / asc 升序
+      userId: null,
+      user: null,
+      avatarFailed: false,
+      userMissing: false,
+      userIndexMissing: false,
+      finished: false,
+      pagesOk: true, pagesTotal: null, pageDocs: [], pageOffset: 0, pageLoading: false,
+      postOk: true, postTotal: null, posts: [], postOffset: 0, postLoading: false,
+      threadTitles: {},   // thread_id → 主题标题（最近发帖解析）
+      revsOk: true, revTotal: null, revs: [], revOffset: 0, revLoading: false,
+      votesOk: true, votesTotal: null, votes: [], voteOffset: 0,
+      voteSortDates: {},   // "page_id|user_id" → 最近变化日（来自投票快照降序首个非零行）
+      latestVoteArchive: "",  // 全站最新一档逐票快照日期（无快照行的新票据此判「今天」）
+      today: "",              // 北京今日
+      maxRating: null,     // 最高评分（用户全部页面的最高平均分，loadTrend 聚合顺带算）
+      voteRatio: null,     // { hi, mid, lo }：投票比值（4~5★ / 3★ / 1~2★；votes 全集计数）
+      activeDays: 0,       // 活跃天数（近一年有编辑或投票的日期数，热力图口径）
+      firstAct: null,      // 首次活动富文本行 { date, kind, pageId, comment, dir }
+      lastAct: null,       // 最近活动富文本行（同上）
+      pageNames: {},   // page_id → 标题名（与页面创建板块一致；缺失回退 URL 全名/ID）
+      heatOk: true, heatDays: [], heatNote: "",
+      trendOk: true, trendPoints: [],
+      trendWeekly: false,
+      genres: {},
+      genreView: "list",   // 分类均值视图：list 列表 / radar 雷达图
+      genreStats: {},   // label → { avg }：分类均值平均评分（loadTrend 从全部页面聚合）
+      siteGenreAvg: {},   // label → { avg }：全站体裁均值（雷达图第二层）
+      avgRating: null, relStars: null,
+      loading: false,
+      statusHtml: "",
+      statusKind: "",
+      client: null,
+      seq: 0, pageSeq: 0, revSeq: 0, postSeq: 0,
+    };
+  },
+  computed: {
+    avatarUrl() {
+      // 头像直引 Wikidot：不带 size 参数以取默认大图（medium/large 会 403）
+      if (!this.user || this.user.deleted === 1 || this.avatarFailed) return "";
+      const id = Number(this.userId);
+      if (!Number.isInteger(id) || id <= 0) return "";
+      return "https://www.wikidot.com/avatar.php?userid=" + id;
+    },
+    genreList() {
+      const out = [];
+      for (const g of GENRES) {
+        let n = 0;
+        for (const t of g.tags) n += this.genres[t] || 0;
+        const st = this.genreStats[g.label];
+        out.push({ label: g.label, count: n, avg: st ? st.avg : null });
+      }
+      return out;
+    },
+    sortedVotes() {
+      // 最近投票按「最近变化日」倒序（快照口径；改票 = 变化日更新 → 排序前移）。
+      // 无快照行 = 最近新投/新改的票（当日快照尚未写出）→ 视为最新排最前。
+      // 同日并列**不加次级键**：依赖 sort 稳定性保留 Meili 返回序（≈ 票入库顺序 ≈
+      // 实际投出顺序）——按页面 ID/票值决胜都会人为偏向某类页（theme/component
+      // 的 6 位短 id 远小于常规页 14 位 id，按 id 决胜会把短 id 顶到最前）
+      const LATEST = "9999-12-31";
+      return this.votes.slice().sort((a, b) => {
+        const da = this.voteDateOf(a) || LATEST;
+        const db = this.voteDateOf(b) || LATEST;
+        return da < db ? 1 : da > db ? -1 : 0;
+      });
+    },
+    votePage() {
+      return this.sortedVotes.slice(this.voteOffset, this.voteOffset + this.voteSize);
+    },
+  },
+  methods: { starsOf(val) { const n = Number(val); return n >= 1 && n <= 5 ? "★".repeat(Math.floor(n)) : ""; },
+    esc, fmtDate, fmtRating, actionsText,
+    setStatus(text, kind) {
+      this.statusHtml = esc(text);   // 一律转义：模板用 v-html 渲染，错误分支含用户输入/服务端正文
+      this.statusKind = kind;
+    },
+    async resolveName() {
+      if (!this.client || !this.name) return;
+      const res = await getUserByName(this.name);
+      if (!res) { this.userIndexMissing = true; this.setStatus("", ""); return; }
+      const hits = res.hits || [];
+      const exact = hits.find((h) => String(h.wikidot_name || "").toLowerCase() === this.name.toLowerCase());
+      const hit = exact || hits[0];
+      if (hit) this.userId = String(hit.user_id);
+    },
+    async load() {
+      if (!this.client) return;
+      const mySeq = ++this.seq;
+      this.loading = true;
+      this.setStatus("加载中…", "searching");
+      try {
+        // id 入口（主路径）：rawId 校验通过 → 直接作为 user_id
+        if (!this.userId && this.rawId && !this.invalidId) this.userId = this.rawId;
+        if (!this.userId && this.name) {
+          await this.resolveName();
+          if (mySeq !== this.seq) return;
+          if (!this.userId) {
+            if (!this.userIndexMissing) this.userMissing = true;
+            this.setStatus("", "");
+            return;
+          }
+        }
+        const uid = this.userId;
+        const {
+          user: userRes, revs: revRes, pages: pageRes,
+          heatEdits: heatEditRes, heatVotes: heatVoteRes, tags: tagRes,
+          firstRev: firstRevRes, firstPost: firstPostRes, lastPost: lastPostRes,
+          sitePages: sitePagesRes, posts: postRes, archive: archiveRes,
+        } = await getUserOverview(uid, {
+          revSize: this.revSize, pageSize: this.pageSize, postSize: this.postSize,
+        });
+        if (mySeq !== this.seq) return;
+        this.user = (userRes && userRes.hits && userRes.hits[0]) || null;
+        if (!this.user) {
+          if (userRes === null) this.userIndexMissing = true;
+          else this.userMissing = true;
+          this.setStatus("", "");
+          return;
+        }
+        document.title = (this.user.wikidot_name || ("用户 " + uid)) + " - ORIS";
+        // 投票时间口径输入：北京今日 + 全站最新一档快照日期（无快照行的新票据此判「今天」）
+        this.today = beijingToday();
+        this.latestVoteArchive =
+          ((archiveRes && archiveRes.hits && archiveRes.hits[0]) || {}).snapshot_date || "";
+        this.revsOk = revRes !== null;
+        this.revTotal = revRes ? (revRes.estimatedTotalHits ?? 0) : null;
+        this.revs = (revRes && revRes.hits) || [];
+        this.revOffset = 0;
+        // 投票逐票 1000/批循环拉取（投票比值与最近投票）：受 MeiliSearch 默认 maxTotalHits=1000 上限（offset + limit > 1000 之后不再返回；0.2 再处理）
+        const votesAll = [];
+        let vOff = 0, voteRes = null;
+        while (true) {
+          const vRes = await getUserVotes(uid, vOff);
+          if (mySeq !== this.seq) return;
+          if (voteRes === null) voteRes = vRes;
+          const hits = (vRes && vRes.hits) || [];
+          votesAll.push(...hits);
+          if (hits.length < 1000) break;
+          vOff += hits.length;
+          if (vOff >= 100000) break;   // 防御上限（远超实际票数，防异常循环）
+        }
+        this.votesOk = voteRes !== null;
+        this.votesTotal = voteRes ? (voteRes.estimatedTotalHits ?? 0) : null;
+        this.votes = votesAll;
+        this.voteOffset = 0;
+        // 投票比值（三段：4~5★ 正 / 3★ 中 / 1~2★ 负）
+        let hi = 0, mid = 0, lo = 0;
+        for (const v of this.votes) {
+          const x = Number(v.value);
+          if (x >= 4) hi++;
+          else if (x === 3) mid++;
+          else if (x >= 1) lo++;
+        }
+        this.voteRatio = { hi, mid, lo };
+        // 活跃度数据源：单次命中 1000 条上限时自动按时间游标翻页补全，避免高产作者数据被截断
+        const heatNotes = [];
+        if (heatEditRes === null) heatNotes.push("编辑记录尚未收录，稍后重试");
+        if (heatVoteRes === null) heatNotes.push("投票记录尚未收录，稍后重试");
+        let heatEdits = (heatEditRes && heatEditRes.hits) || [];
+        let heatVotes = (heatVoteRes && heatVoteRes.hits) || [];
+        if (heatEditRes && (heatEditRes.estimatedTotalHits ?? heatEdits.length) > heatEdits.length) {
+          const scan = await getUserEditActivity(uid);
+          if (mySeq !== this.seq) return;
+          heatEdits = scan.docs;
+          if (!scan.complete) heatNotes.push(scan.note);
+        }
+        if (heatVoteRes && (heatVoteRes.estimatedTotalHits ?? heatVotes.length) > heatVotes.length) {
+          const scan = await getUserVoteActivity(uid);
+          if (mySeq !== this.seq) return;
+          heatVotes = scan.docs;
+          if (!scan.complete) heatNotes.push(scan.note);
+        }
+        // 逐票同理：单次上限内拉不满就写明（投票侧也不静默算窄）
+        if (this.votesTotal != null && this.votes.length < this.votesTotal) {
+          heatNotes.push("投票记录较多，活跃度里的投票只统计了 " + this.votes.length + " 张");
+        }
+        // 最近投票按「最近变化日」倒序（快照 desc 首个非零行 = 该票最近变化日；
+        // 08-20 基线前的票统一记 08-20，之后的改票/新票按真实变化日）
+        for (const h of heatVotes) {
+          if (h.value === 0) continue;   // 撤票行不参与：只看最近一次非零变化
+          const k = String(h.page_id || "") + "|" + String(h.user_id || "");
+          if (!(k in this.voteSortDates)) this.voteSortDates[k] = String(h.snapshot_date || "");
+        }
+        // 首次/最近活动（scpper-cn 同款富文本行）：编辑类与投票类取更早/更晚者；
+        // 投票类只计 VOTE_TIME_CUTOFF（2026-09-01）起的记录
+        const actEdit = (r) => (r && r.date_time) ? {
+          date: beijingDay(r.date_time),
+          kind: (Array.isArray(r.actions) && r.actions.indexOf("N") >= 0) || String(r.index) === "1" ? "create" : "edit",
+          pageId: String(r.page_id || ""), comment: r.comments || "",
+        } : null;
+        const lastEdit = actEdit(this.revs.length ? this.revs[0] : null);
+        const firstEdit = actEdit((firstRevRes && firstRevRes.hits && firstRevRes.hits[0]) || null);
+        let lastVote = null, firstVote = null;
+        const noteVoteDate = (pid, d) => {
+          if (!d || d < VOTE_TIME_CUTOFF) return;   // cutoff 前口径不稳定，不参与活动判定
+          if (!lastVote || d > lastVote.date) lastVote = { date: d, pageId: pid };
+          if (!firstVote || d < firstVote.date) firstVote = { date: d, pageId: pid };
+        };
+        for (const k in this.voteSortDates) {
+          noteVoteDate(String(k).split("|")[0], String(this.voteSortDates[k]));
+        }
+        // 当天新投/改票：changed_at 比快照行更新（快照次日才入档）→ 一并计入活动
+        for (const v of this.votes) noteVoteDate(String(v.page_id || ""), String(v.changed_at || ""));
+        const voteDir = (pid) => {
+          const v = this.votes.find((x) => String(x.page_id) === pid);
+          return v != null ? Number(v.value) - 3 : 0;
+        };
+        const voteAct = (v) => { const d = voteDir(v.pageId); return Object.assign(v, { kind: "vote", dir: d, value: d + 3, comment: "" }); };
+        if (lastVote) lastVote = voteAct(lastVote);
+        if (firstVote) firstVote = voteAct(firstVote);
+        // 讨论串发言（scpper-cn FORUM_POST 同款）：主题标题二次解析 + 内容摘要
+        const postAct = (p) => (p && p.created_at) ? {
+          date: beijingDay(p.created_at),
+          kind: "post",
+          threadId: String(p.thread_id || ""),
+          excerpt: String(p.content || "").replace(/\s+/g, " ").slice(0, 120),
+        } : null;
+        let lastPost = postAct((lastPostRes && lastPostRes.hits && lastPostRes.hits[0]) || null);
+        let firstPost = postAct((firstPostRes && firstPostRes.hits && firstPostRes.hits[0]) || null);
+        const threadIds = [lastPost, firstPost].filter(Boolean).map((p) => p.threadId).filter(Boolean);
+        if (threadIds.length) {
+          const threadRes = await getThreadsByIds(threadIds, 10);
+          if (mySeq !== this.seq) return;
+          const titles = {};
+          ((threadRes && threadRes.hits) || []).forEach((t) => { titles[String(t.id)] = t.title || ""; });
+          if (lastPost) lastPost.threadTitle = titles[lastPost.threadId] || "";
+          if (firstPost) firstPost.threadTitle = titles[firstPost.threadId] || "";
+        }
+        // 三源（编辑/投票/发帖）取最晚者 = 最近活动、最早者 = 首次活动
+        const lastAll = [lastEdit, lastVote, lastPost].filter(Boolean)
+          .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+        const firstAll = [firstEdit, firstVote, firstPost].filter(Boolean)
+          .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+        this.lastAct = lastAll[0] || null;
+        this.firstAct = firstAll[0] || null;
+        // 创建页活动的内容 = 页面正文摘要（body_text，三行缩略由 CSS 控制）
+        const createIds = [this.lastAct, this.firstAct]
+          .filter((a) => a && a.kind === "create").map((a) => a.pageId);
+        if (createIds.length) {
+          const pageTextRes = await getPageExcerpts(createIds);
+          if (mySeq !== this.seq) return;
+          const texts = {};
+          ((pageTextRes && pageTextRes.hits) || []).forEach((p) => {
+            texts[String(p.id)] = String(p.body_text || "").replace(/\s+/g, " ").slice(0, 160);
+          });
+          [this.lastAct, this.firstAct].forEach((a) => {
+            if (a && a.kind === "create") a.pageText = texts[a.pageId] || "";
+          });
+        }
+        // 最近编辑/最近投票按页面全名显示：批量解析 page_id → fullname
+        await this.resolvePageNames(
+          this.revs.map((x) => String(x.page_id || ""))
+            .concat(this.votes.map((x) => String(x.page_id || "")))
+            .concat([this.lastAct, this.firstAct].filter(Boolean).map((a) => String(a.pageId || ""))),
+          mySeq);
+        if (mySeq !== this.seq) return;
+        this.pagesOk = pageRes !== null;
+        this.pagesTotal = pageRes ? (pageRes.estimatedTotalHits ?? 0) : null;
+        this.pageDocs = (pageRes && pageRes.hits) || [];
+        this.pageOffset = 0;
+        if (tagRes && tagRes.facetDistribution) this.genres = tagRes.facetDistribution.tags || {};
+        // 站点体裁均值（雷达图第二层；与用户口径同：Σ(r×v)/Σv）
+        const siteAcc = {};
+        ((sitePagesRes && sitePagesRes.hits) || []).forEach((p) => {
+          const r = Number(p.rating), v = Number(p.rating_votes);
+          const tags = Array.isArray(p.tags) ? p.tags : [];
+          for (const g of GENRES) {
+            if (g.tags.some((t) => tags.includes(t))) {
+              const acc = siteAcc[g.label] || (siteAcc[g.label] = { s: 0, v: 0 });
+              if (r >= 0 && v > 0) { acc.s += r * v; acc.v += v; }
+            }
+          }
+        });
+        const siteGenreAvg = {};
+        for (const g of GENRES) {
+          const acc = siteAcc[g.label];
+          if (acc && acc.v > 0) siteGenreAvg[g.label] = Number((acc.s / acc.v).toFixed(2));
+        }
+        this.siteGenreAvg = siteGenreAvg;
+        // ⑧ 最近发帖：列表 + 主题标题二次解析
+        this.postOk = postRes !== null;
+        this.postTotal = postRes ? (postRes.estimatedTotalHits ?? 0) : null;
+        this.posts = (postRes && postRes.hits) || [];
+        this.postOffset = 0;
+        await this.resolveThreadTitles(this.posts.map((p) => String(p.thread_id || "")), mySeq);
+        if (mySeq !== this.seq) return;
+
+        // 日计数一律按**北京日界**（索引时间戳是 UTC）
+        const heatDays = {};
+        heatEdits.forEach((r) => {
+          const d = beijingDay(r.date_time);
+          if (!d) return;
+          heatDays[d] = heatDays[d] || { date: d, edits: 0, votes: 0 };
+          heatDays[d].edits += 1;
+        });
+        // 投票日 = 快照平面变化行 + 当天新投/改票（changed_at 补齐，按三元组去重）
+        mergeVoteDays(heatDays, heatVotes, this.votes);
+        this.heatOk = heatEditRes !== null || heatVoteRes !== null;
+        this.heatNote = heatNotes.join("；");
+        this.heatDays = Object.values(heatDays).sort((a, b) => a.date.localeCompare(b.date));
+        // 活跃天数 = 热力图同源的最近一年窗口（beijingYearWindow）内有活跃记录的天数
+        const heatWin = beijingYearWindow();
+        this.activeDays = this.heatDays.filter((d) => d.date >= heatWin.start && d.date <= heatWin.today).length;
+        await this.loadTrend(uid);
+        if (mySeq !== this.seq) return;
+        this.$nextTick(() => { this.renderTrend(); this.renderHeat(); });
+        this.setStatus("", "");
+      } catch (err) {
+        if (mySeq !== this.seq) return;
+        const missing = missingIndexesOf(err);
+        if (!this.user && missing.size) {
+          this.userIndexMissing = true;
+          this.setStatus("", "");
+        } else {
+          this.setStatus(localPreviewHint(errReason(err)), "error");
+        }
+      } finally {
+        if (mySeq === this.seq) { this.loading = false; this.finished = true; }
+      }
+    },
+    async loadTrend(uid) {
+      // 趋势二次查询：先拿该用户页面 id/rating/rating_votes/tags（取全；查询构造在 shared/api.js 内）
+      const pageRes = await getUserTrendPages(uid);
+      this.trendOk = pageRes !== null;
+      const docs = (pageRes && pageRes.hits) || [];
+      // 实时聚合（统计卡 + 趋势末点 + 分类均值平均评分）
+      let sumStars = 0, sumVotes = 0, sumRel = 0, maxR = null;
+      const genreAcc = {};
+      docs.forEach((p) => {
+        const r = Number(p.rating);
+        const v = Number(p.rating_votes);
+        const tags = Array.isArray(p.tags) ? p.tags : [];
+        for (const g of GENRES) {
+          if (g.tags.some((t) => tags.includes(t))) {
+            const acc = genreAcc[g.label] || (genreAcc[g.label] = { s: 0, v: 0 });
+            if (r >= 0 && v > 0) { acc.s += r * v; acc.v += v; }
+          }
+        }
+        if (r >= 0 && v > 0) { sumStars += r * v; sumVotes += v; sumRel += (r - 3) * v; }
+        if (r >= 0 && v > 0 && (maxR == null || r > maxR)) maxR = r;
+      });
+      this.maxRating = maxR;
+      this.avgRating = sumVotes ? sumStars / sumVotes : null;
+      // 真值为整数（Σ(星−3)×票）；页面 rating 是平均分（小数）×票数相乘，
+      // 浮点乘加残留 1e-14 级噪声（如 226.99999999999997）——显示口径取整
+      this.relStars = Math.round(sumRel);
+      // 分类均值：各体裁加权平均分（与统计卡同口径 Σ(r×v)/Σv）
+      this.genreStats = {};
+      for (const g of GENRES) {
+        const acc = genreAcc[g.label];
+        if (acc && acc.v > 0) {
+          this.genreStats[g.label] = { avg: Number((acc.s / acc.v).toFixed(2)) };
+        }
+      }
+      const ids = docs.map((p) => String(p.id)).filter(Boolean);
+      // 作品评分快照：≤200 id/批分批取全、合并行（分批与合并都在 shared/api.js 内）
+      const rows = await getPageScoreTrend(ids);
+      this.trendPoints = this.aggregateTrend(rows);
+      // 末点「今天」不再在此追加：跨年按周聚合需排除末点，由 renderTrend 聚合后单独追加
+    },
+    aggregateTrend(rows) {
+      // 按页前向填充 → 按日聚合双轴（加权平均 + 相对星数）
+      const byPage = {};
+      rows.forEach((r) => {
+        const pid = String(r.page_id || "");
+        if (!pid) return;
+        (byPage[pid] = byPage[pid] || []).push(r);
+      });
+      const dates = new Set();
+      const idx = {};
+      for (const pid in byPage) {
+        byPage[pid].sort((a, b) => String(a.snapshot_date || "").localeCompare(String(b.snapshot_date || "")));
+        idx[pid] = 0;
+        byPage[pid].forEach((r) => { if (r.snapshot_date) dates.add(String(r.snapshot_date)); });
+      }
+      const sorted = [...dates].sort();
+      const cur = {};
+      const points = [];
+      for (const d of sorted) {
+        for (const pid in byPage) {
+          const list = byPage[pid];
+          while (idx[pid] < list.length && String(list[idx[pid]].snapshot_date || "") <= d) {
+            cur[pid] = list[idx[pid]];
+            idx[pid] += 1;
+          }
+        }
+        let stars = 0, votes = 0;
+        for (const pid in byPage) {
+          const c = cur[pid];
+          if (!c) continue;
+          const r = Number(c.rating);
+          const v = Number(c.rating_votes);
+          if (r >= 0 && v > 0) { stars += r * v; votes += v; }
+        }
+        // 相对星数 = 星数总和 − 3×票数（1★=-2 … 5★=+2，3★=0，可为负）；
+        // 真值为整数，浮点噪声取整（与统计卡同口径）
+        points.push({ date: d, avg: votes ? stars / votes : null, rel: votes ? Math.round(stars - 3 * votes) : 0 });
+      }
+      return points;
+    },
+    async renderTrend() {
+      if (!this.trendOk || this.trendPoints.length < 1) return;
+      try {
+        const light = document.documentElement.getAttribute("data-theme") === "light";
+        const th = chartTheme(light);
+        // 跨年按周聚合（>365 天）：桶键 = 周一 ISO（_wkey）；「今天」末点聚合后单独追加
+        const agg = weeklyAggregate(this.trendPoints, (p) => String(p.date || ""));
+        let points = agg.weekly ? agg.points : this.trendPoints.slice();
+        this.trendWeekly = agg.weekly;
+        // 去冗余中间节点：快照点值与前一保留点相同（无数据变化）→ 不画；
+        // 「今天」不参与去冗余（强制显示，除非今天已是首个节点）
+        const kept = [];
+        for (const p of points) {
+          const prev = kept[kept.length - 1];
+          const a = p.avg == null ? null : Number(Number(p.avg).toFixed(3));
+          const pa = prev && prev.avg != null ? Number(Number(prev.avg).toFixed(3)) : null;
+          if (!prev || a !== pa || p.rel !== prev.rel) kept.push(p);
+        }
+        points = kept;
+        const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+        const lastSnap = points[points.length - 1];
+        if (lastSnap && String(lastSnap.date || "") < today) {
+          // 今天强制显示：实时值优先，缺失回退最后快照值（延长平线）
+          points.push({
+            date: today,
+            avg: this.avgRating != null ? this.avgRating : lastSnap.avg,
+            rel: this.relStars != null ? this.relStars : lastSnap.rel,
+          });
+        }
+        const firstX = points[0] ? (points[0]._wkey || String(points[0].date || "")) : "";
+        const lastRow = points[points.length - 1];
+        const lastX = lastRow ? (lastRow._wkey || String(lastRow.date || "")) : firstX;
+        const crossYear = firstX.slice(0, 4) !== lastX.slice(0, 4);
+        const labels = points.map((p) => chartDateLabel(p._wkey || String(p.date || ""), crossYear));
+        const xData = points.map((p) => p._wkey || String(p.date || ""));
+        await renderChart(document.querySelector(".page-trend-chart"), {
+          backgroundColor: "transparent",
+          tooltip: { trigger: "axis", textStyle: { color: th.textColor } },
+          legend: { top: 0, textStyle: { color: th.textColor } },
+          grid: { left: 46, right: 46, top: 34, bottom: 48 },
+          xAxis: {
+            type: "category", data: xData,
+            axisLabel: {
+              color: th.textColor, rotate: 0, interval: "auto",
+              formatter: (val, idx) => labels[idx],
+            },
+          },
+          yAxis: [
+            { type: "value", min: 0, max: 5, axisLabel: { color: th.textColor }, splitLine: { lineStyle: { color: th.borderColor } } },
+            { type: "value", axisLabel: { color: th.textColor }, splitLine: { show: false } },  // 相对星数可为负：不设 min
+          ],
+          series: [
+            { name: "加权平均分", type: "line", data: points.map((p) => p.avg == null ? null : Number(p.avg.toFixed(3))), lineStyle: { color: th.accent }, itemStyle: { color: th.accent }, symbolSize: 4 },
+            { name: "相对星数", type: "line", yAxisIndex: 1, data: points.map((p) => p.rel), lineStyle: { color: "#f0c860" }, itemStyle: { color: "#f0c860" }, symbolSize: 4 },
+          ],
+        });
+      } catch (err) {
+        console.warn("[user] 评分趋势图渲染失败：", err);
+      }
+    },
+    switchGenreView(v) {
+      this.genreView = v;
+      if (v === "radar") this.$nextTick(() => this.renderGenreRadar());
+    },
+    async renderGenreRadar() {
+      // 分类均值雷达图：用户各体裁加权平均 vs 站点均值（scpper-cn 同款双层）
+      const el = document.querySelector(".page-genre-radar");
+      if (!el || this.genreView !== "radar") return;
+      try {
+        const light = document.documentElement.getAttribute("data-theme") === "light";
+        const th = chartTheme(light);
+        const indicators = GENRES.map((g) => ({ name: g.label, max: 5 }));
+        const userVals = GENRES.map((g) => {
+          const a = this.genreStats[g.label];
+          return a && a.avg != null ? Number(a.avg) : 0;
+        });
+        const siteVals = GENRES.map((g) => {
+          const a = this.siteGenreAvg[g.label];
+          return a != null ? Number(a) : 0;
+        });
+        await renderChart(el, {
+          backgroundColor: "transparent",
+          tooltip: { trigger: "item" },
+          legend: { top: 0, textStyle: { color: th.textColor } },
+          radar: {
+            indicator: indicators,
+            radius: "62%",
+            center: ["50%", "56%"],
+            axisName: { color: th.textColor },
+            splitLine: { lineStyle: { color: th.borderColor } },
+            splitArea: { show: false },
+            axisLine: { lineStyle: { color: th.borderColor } },
+          },
+          series: [{
+            type: "radar",
+            data: [
+              {
+                name: "用户", value: userVals,
+                lineStyle: { color: th.accent, width: 2 },
+                itemStyle: { color: th.accent },
+                areaStyle: { opacity: 0.35, color: th.accent },
+              },
+              {
+                name: "站点均值", value: siteVals,
+                lineStyle: { color: th.borderColor, type: "dashed", width: 1 },
+                itemStyle: { opacity: 0 },
+                areaStyle: { opacity: 0 },
+              },
+            ],
+          }],
+        });
+      } catch (err) {
+        console.warn("[user] 分类均值雷达图渲染失败：", err);
+      }
+    },
+    async renderHeat() {
+      if (!this.heatOk || !this.heatDays.length) return;
+      try {
+        const light = document.documentElement.getAttribute("data-theme") === "light";
+        const th = chartTheme(light);
+        // 只保留最近一年（北京日历日：今天-364 天 → 今天；与活跃天数同一个窗口函数）
+        const { start, today } = beijingYearWindow();
+        const days = this.heatDays.filter((d) => d.date >= start && d.date <= today);
+        if (!days.length) return;
+        const maxV = Math.max(1, ...days.map((d) => d.edits + d.votes));
+        const vMax = Math.max(2, maxV);   // visualMap min=1：单次活跃即第一档绿（不得与 max 相等）
+        const range = [start, today];
+        await renderChart(document.querySelector(".page-heat-chart"), {
+          backgroundColor: "transparent",
+          tooltip: {
+            textStyle: { color: th.textColor },
+            formatter: (params) => {
+              const d = days.find((x) => x.date === params.value[0]);
+              if (!d) return String(params.value[0]);
+              return params.value[0] + "<br/>编辑 " + d.edits + " · 投票 " + d.votes;
+            },
+          },
+          visualMap: {
+            // 分档蓝（站点钢蓝系）：min=1 使单次活跃即第一档，
+            // 避免 0→accent 线性映射把低频活跃日压得过淡
+            min: 1, max: vMax, orient: "horizontal", left: "center", bottom: 0,
+            textStyle: { color: th.textColor }, inRange: { color: th.heatLevels },
+          },
+          calendar: {
+            range,
+            cellSize: ["auto", 14],
+            itemStyle: { color: th.heatEmpty, borderColor: th.borderColor },
+            dayLabel: { color: th.textColor }, monthLabel: { color: th.textColor },
+            yearLabel: { color: th.textColor }, splitLine: { lineStyle: { color: th.borderColor } },
+          },
+          series: [{
+            type: "heatmap", coordinateSystem: "calendar",
+            data: days.map((d) => [d.date, d.edits + d.votes]),
+          }],
+        });
+      } catch (err) {
+        console.warn("[user] 活跃度热力图渲染失败：", err);
+      }
+    },
+    switchPageTab(tab) {
+      if (this.pageTab === tab) return;
+      this.pageTab = tab;
+      this.loadPages(0);
+    },
+    switchPageSort(s) {
+      if (this.pageSort === s) return;
+      this.pageSort = s;
+      this.loadPages(0);
+    },
+    switchPageOrder(o) {
+      if (this.pageOrder === o) return;
+      this.pageOrder = o;
+      this.loadPages(0);
+    },
+    async loadPages(offset) {
+      if (!this.client || this.pageLoading || offset < 0) return;
+      const mySeq = ++this.pageSeq;
+      this.pageLoading = true;
+      try {
+        // 作品过滤（四页签：原创 / 翻译 / 其他）与排序（时间 / 分数）在 shared/api.js 内按参数构造
+        const res = await getUserPages(this.userId, offset, {
+          tab: this.pageTab, sort: this.pageSort, order: this.pageOrder, pageSize: this.pageSize,
+        });
+        if (mySeq !== this.pageSeq) return;
+        this.pagesOk = res !== null;
+        this.pageDocs = (res && res.hits) || [];
+        this.pageOffset = offset;
+        this.pagesTotal = res ? (res.estimatedTotalHits ?? 0) : null;
+      } catch (err) {
+        if (mySeq !== this.pageSeq) return;
+        this.setStatus(localPreviewHint(errReason(err)), "error");
+      } finally {
+        if (mySeq === this.pageSeq) this.pageLoading = false;
+      }
+    },
+    async loadRevs(offset) {
+      if (!this.client || this.revLoading || offset < 0) return;
+      const mySeq = ++this.revSeq;
+      this.revLoading = true;
+      try {
+        const res = await getUserRevisions(this.userId, offset, { pageSize: this.revSize });
+        if (mySeq !== this.revSeq) return;
+        this.revsOk = res !== null;
+        this.revs = (res && res.hits) || [];
+        this.revOffset = offset;
+        this.revTotal = res ? (res.estimatedTotalHits ?? 0) : null;
+        await this.resolvePageNames(this.revs.map((x) => String(x.page_id || "")), mySeq, "revSeq");
+        if (mySeq !== this.revSeq) return;
+      } catch (err) {
+        if (mySeq !== this.revSeq) return;
+        this.setStatus(localPreviewHint(errReason(err)), "error");
+      } finally {
+        if (mySeq === this.revSeq) this.revLoading = false;
+      }
+    },
+    dirClass(d) {
+      return d > 0 ? "dir-up" : d < 0 ? "dir-down" : "dir-mid";
+    },
+    voteDateOf(v) {
+      // 「最近变化日」排序键：抓取侧 changed_at 优先（新投/改票当天即真值），
+      // 回退快照行日期；两者皆无 → ""（排序按最新处理）
+      return String(v.changed_at || this.voteSortDates[String(v.page_id || "") + "|" + String(v.user_id || "")] || "");
+    },
+    voteTimeOf(v) {
+      // 三档口径见 shared/tools.js voteTimeLabel：changed_at → 快照行 → 「最新档之后」
+      return voteTimeLabel(this.voteSortDates[String(v.page_id || "") + "|" + String(v.user_id || "")],
+                           v.changed_at, this.latestVoteArchive, this.today);
+    },
+    async resolveThreadTitles(ids, mySeq, seqField = "seq") {
+      const missing = [...new Set(ids.filter(Boolean))].filter((x) => !(x in this.threadTitles));
+      if (!missing.length) return;
+      const res = await getThreadsByIds(missing);
+      if (mySeq !== this[seqField]) return;
+      ((res && res.hits) || []).forEach((t) => { this.threadTitles[String(t.id)] = t.title || ""; });
+    },
+    threadTitleOf(tid) {
+      return this.threadTitles[String(tid)] || ("主题 #" + tid);
+    },
+    postExcerpt(p) {
+      const s = String(p.content || "").replace(/\s+/g, " ").trim();
+      return s ? s.slice(0, 120) : "—";
+    },
+    async loadPosts(offset) {
+      if (!this.client || this.postLoading || offset < 0) return;
+      const mySeq = ++this.postSeq;
+      this.postLoading = true;
+      try {
+        const res = await getUserPosts(this.userId, offset, { pageSize: this.postSize });
+        if (mySeq !== this.postSeq) return;
+        if (res === null) { this.postOk = false; return; }
+        this.posts = (res && res.hits) || [];
+        this.postOffset = offset;
+        await this.resolveThreadTitles(this.posts.map((p) => String(p.thread_id || "")), mySeq, "postSeq");
+      } catch (err) {
+        if (mySeq !== this.postSeq) return;
+        this.setStatus(localPreviewHint(errReason(err)), "error");
+      } finally {
+        if (mySeq === this.postSeq) this.postLoading = false;
+      }
+    },
+    loadVotes(offset) {
+      // 最近投票客户端分页：全量已按最近变化日排序（sortedVotes），这里只挪游标
+      if (offset < 0) return;
+      this.voteOffset = offset;
+    },
+    async resolvePageNames(ids, mySeq, seqField = "seq") {
+      // 批量解析 page_id → 标题名（title 优先，回退 fullname/ID；分批在 shared/api.js 内）
+      const missing = [...new Set(ids.map(String).filter(Boolean))]
+        .filter((x) => !(x in this.pageNames));
+      if (!missing.length || !this.client) return;
+      const hits = await getPageNames(missing);
+      if (mySeq !== this[seqField]) return;
+      for (const h of hits) {
+        const name = h.title || h.fullname || String(h.id || "");
+        if (name) this.pageNames[String(h.id)] = name;
+      }
+      for (const x of missing) {
+        if (!(x in this.pageNames)) this.pageNames[x] = x;
+      }
+    },
+    pageNameOf(id) {
+      const key = String(id ?? "");
+      return this.pageNames[key] || key;
+    },
+
+  },
+});
+
+const vm = app.mount("#page-app");
+
+(async function init() {
+  try {
+    const client = await loadClient();
+    vm.client = Vue.markRaw(client);
+    window.RPCShell.setClient(client);
+    window.addEventListener("resize", () => resizeAllCharts());
+    // 主题切换：按新配色重渲染趋势与热力图（无需刷新页面）
+    window.addEventListener("rpc:themechange", () => { vm.renderTrend(); vm.renderHeat(); if (vm.genreView === "radar") vm.renderGenreRadar(); });
+    vm.load();
+  } catch (err) {
+    console.error("[user] 初始化失败：", err);
+    vm.setStatus("搜索功能加载失败，请刷新页面重试", "error");
+    vm.finished = true;
+  }
+})();
+</script>
+</body>
+</html>

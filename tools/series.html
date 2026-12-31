@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>编号状态 - ORIS</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="stylesheet" href="/common.css">
+<style>
+  /* 编号状态私有样式。共享类一律复用 common.css、本页不重定义：
+     .chip / .spinner / .filter-hint / .page-table-wrap / .chart-canvas /
+     .chart-title / .note-bar / .toolbar / .btn / .btn.ghost / .btn.small / .section-status /
+     .data-table / .pager-row / .page-content / .nojs-alert / .progress-wrap / .progress-fill */
+  .series-card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: 14px 18px; margin-bottom: 16px;
+  }
+  .series-card h2 { margin: 0 0 10px; font-size: 17px; color: var(--title); }
+  .series-card h3 { margin: 14px 0 6px; font-size: 14px; color: var(--heading); }
+  /* 图表标题：去掉 .chart-title 默认的 8px 水平边距以对齐卡片正文，并在进度条下方留出间距 */
+  .series-card .chart-title { margin: 16px 0 8px; }
+  .series-stats { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+  .series-stats strong { color: var(--text); }
+  .free-ranges { font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
+  .range-chip {
+    display: inline-block; margin: 2px 4px 2px 0; font-size: 12px;
+    color: var(--good-fg); background: var(--good-bg);
+    border: 1px solid var(--border); border-radius: var(--radius); padding: 1px 8px;
+  }
+  .empty-hint { font-size: 12px; color: var(--muted); }
+  .col-num { white-space: nowrap; }
+  /* 标题列：省略号行为用共享类 .clip（common.css: .data-table .clip），此处只限宽 */
+  .col-title { max-width: 300px; }
+</style>
+</head>
+<body data-page="tools-series">
+<noscript>
+  <div class="nojs-alert">错误：本页面需要启用JavaScript才能使用（页面头带、导航与页脚均由脚本渲染）。请在浏览器中启用JavaScript后刷新本页。</div>
+</noscript>
+<script src="/vendor/vue.global.prod.js"></script>
+<script src="/shared/shell.js"></script>
+
+<div id="page-app" v-cloak>
+<main>
+  <div class="page-content">
+    <h1>编号状态</h1>
+    <div class="section-status" :class="{ error: statusKind === 'error' }" v-html="statusHtml"></div>
+
+    <div class="note-bar" v-if="ready && !hasDocs">
+      页面尚未收录，占用 / 空闲暂时无法判定，请稍后重试。
+    </div>
+    <div class="filter-hint" v-if="!ready && !failed">正在统计编号占用…</div>
+
+    <template v-if="ready">
+    <div class="series-card" v-for="s in seriesStats" :key="s.id">
+      <h2>{{ s.label }}（{{ s.min }} - {{ s.max }}）</h2>
+      <div class="series-stats">
+        <span>占用 <strong>{{ s.used }}</strong> / {{ s.total }}</span>
+        <span>空闲 <strong>{{ s.free }}</strong></span>
+        <span v-if="s.dupNums.length">重复占号 {{ s.dupNums.length }}</span>
+        <span>空闲区间 {{ s.freeRanges.length }} 段</span>
+      </div>
+      <div class="progress-wrap" role="progressbar" aria-valuemin="0" :aria-valuemax="s.total"
+           :aria-valuenow="s.used" :aria-label="s.label + ' 占用进度'">
+        <div class="progress-fill" :style="{ width: s.percent + '%' }"></div>
+      </div>
+
+      <div class="chart-title">占用密度</div>
+      <div class="chart-canvas" :id="'series-chart-' + s.id"></div>
+
+      <h3>空闲编号</h3>
+      <div class="free-ranges">
+        <span v-for="r in s.freeRanges" :key="r" class="range-chip">{{ r }}</span>
+        <span v-if="!s.freeRanges.length" class="empty-hint">
+          （无空闲编号：{{ s.min }} – {{ s.max }} 已全部被占用）
+        </span>
+      </div>
+
+
+      <template v-if="s.outOfRange.length">
+        <h3>编号范围外 / 位数不符（不计入占用与空闲，共 {{ s.outOfRange.length }} 个）</h3>
+        <div class="note-bar">
+          配置边界：{{ s.min }} – {{ s.max }}（{{ s.width }} 位数字）。
+          下列编号来自 <code>{{ s.prefix }}-</code> 系列，但数字位数或数值不在配置边界内：它们<strong>不计入</strong>占用 / 空闲统计。
+          若这些号确实属于本系列，请调整该系列的编号位数与起止范围后刷新。
+        </div>
+        <div class="page-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>编号</th><th>标题</th><th>超出说明</th><th>页面明细</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in s.outOfRange" :key="r.key">
+                <td class="col-num">{{ r.label }}</td>
+                <td class="clip col-title" :title="r.title || '（无标题）'">{{ r.title || "（无标题）" }}</td>
+                <td>{{ r.reason }}</td>
+                <td class="col-num">
+                  <a v-if="r.id" :href="'/page.html?id=' + encodeURIComponent(r.id)" target="_blank" rel="noopener noreferrer"
+                     :aria-label="'打开页面明细：' + s.prefix + '-' + r.label">查看</a>
+                  <span v-else>—</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </template>
+    </div>
+    </template>
+  </div>
+</main>
+</div>
+
+<script type="module">
+/* ================================================================
+ * 编号状态（站务工具页；只读现有索引，零后端改动）
+ *
+ * 【口径】**只统计存活页面**（与全站默认口径一致）——扫描时直接带这条过滤，
+ *   被摘除 / 已归档页面不参与统计，它们曾占用的编号一律视为空闲。
+ *
+ * 数据来源与请求预算（对应规格「首屏 ≤3」）：
+ *   A. 全库扫描 rpc（本页唯一请求来源）：api.js 的 scanPages()（内部走 scanAllDocs）—— 空关键词 + 时间游标，
+ *      按 created_at desc 逐页拉全，主键 id 去重，绕开引擎 maxTotalHits=1000。
+ *      首屏通常 1 轮（rpc 未达 1000 页即一轮拉全）；接近上限时自动 +1 轮/页
+ *      （最多 SCAN_ROUNDS 轮）。**批次降级与是否拉全一律写进状态行**；未拉全时状态行
+ *      转 error 样式并提示「结果可能不完整」，绝不静默算窄。
+ *   B. 占用 / 空闲 / 区间合并 / 边界外清单 / 密度图：全部在 A 的数据上客户端计算（0 请求）。
+ *   C. 主题切换、窗口缩放、空闲区间 / 占用网格：0 请求。
+ *   → 首次 1 个请求（预算上限 3，分页时按轮递增），**没有任何重算按钮**（要看最新数据按 F5）。
+ *
+ * 其它约定：
+ *   · 占用判定 = fullname 匹配 ^<prefix>-数字{width}$（见 SERIES_CONFIG；位数必须严格相等）；
+ *   · 空闲编号用 shared/tools.js 的 mergeRanges 做连续区间合并；
+ *   · 编号超出配置边界 / 位数不符 → 单独列表说明，不计入占用与空闲；
+ *   · 点编号跳 /page.html?id=<文档主键 id>（不是编号本身）；
+ *   · 请求体预检（16k）：查询构造与降级梯度都在 shared/api.js 内（预检本身 0 请求）；
+ *     真超限就缩页并把降级写进状态行；
+ *   · 日期一律 YYYY-MM-DD（fmtDate），统计日按北京日界（beijingToday），无「今天 / 昨天」表述；
+ *   · seq 计数器丢弃过期响应；状态行统一 setStatus(text, kind) 且一律 esc()（模板 v-html 渲染）。
+ * ================================================================ */
+import {
+  loadClient, esc, fmtDate, errReason, localPreviewHint,
+  overLimitMessage,
+} from "/shared/search.js";
+import { planScanPageLimit, scanPages } from "/shared/api.js";
+import { mergeRanges, renderChart, resizeAllCharts, chartTheme, beijingToday } from "/shared/tools.js";
+
+/* ---------------- 静态配置 ---------------- */
+/* 编号状态静态配置（**支持多系列**；数组顺序即页面展示顺序）。
+ * 字段：id     = 唯一键（内部用，须稳定；图表容器与列表 key 依赖它）
+ *       prefix = fullname 前缀（不含连字符）
+ *       width  = 编号位数（占用判定 ^<prefix>-数字{width}$，位数必须严格相等）
+ *       min/max= 有效编号闭区间（计入占用与空闲的范围；**下限可以不是 1**——
+ *                例如系列 I 的 001 是保留号，统计从 002 起，低于下限的号既不统计也不报为异常，
+ *                高于上限的号才进「边界外」清单）
+ *       label  = 卡片标题里的系列名
+ * **怎么加新系列**：在下面的数组里追加一项即可 —— 占用 / 空闲 / 区间合并 / 密度图 /
+ * 边界外清单全部按配置自动生成，无需改动任何其它代码，也不增加请求数（同一份全库扫描
+ * 结果喂给所有系列）。示例（**仅为字段格式示例，不是本站真实业务数据**）：
+ *   { id: "tale", prefix: "tale", width: 3, min: 1, max: 999, label: "故事系列" },
+ *   { id: "goi",  prefix: "goi",  width: 4, min: 1, max: 9999, label: "GOI 系列" },
+ * 当前配置一条「系列 I」：站点导航里 /rpc-cn-archive 那一系列，其下条目 fullname 形如
+ * rpc-cn-018 / rpc-cn-500（3 位数字）；**统计范围 002 – 999，001 是保留号不计入**。
+ * **注意**：EN 编号页（rpc-###）是**另一个序列**，不会被本配置统计；需要的话按上面的
+ * 格式再追加一条（prefix 填该系列前缀、width 填位数），不增加任何请求。 */
+const SERIES_CONFIG = [
+  { id: "rpc-cn", prefix: "rpc-cn", width: 3, min: 2, max: 999, label: "系列I" },
+];
+
+/* 全库扫描字段：必须含索引主键（扫描去重靠它）；存活页过滤在 shared/api.js 内。 */
+const SCAN_FIELDS = ["id", "fullname", "title"];   // 占用 / 空闲只认存活页
+const SCAN_ROUNDS = 8;                 // 扫描轮数上限（每轮 1 个请求，最多 8 页 × 1000 条）
+const SEGMENT = 100;                   // 密度图每段跨度（每 100 号一段）
+
+/** 正则元字符转义（prefix 来自静态配置，仍转义以防日后写入 . - 等字符）。 */
+function escapeRe(text) {
+  return String(text).replace(/[.*+?^{}()$|[\]\\]/g, "\\$&");
+}
+
+const app = Vue.createApp({
+  data() {
+    return {
+      loading: false,
+      statusHtml: "",
+      statusKind: "",
+      client: null,
+      _all: [],        // 存活页面文档（主键去重后）
+      _scan: null,     // scanPages 结果（rounds / complete / note）
+      _plan: null,     // 16k 预检结果（pageLimit / bytes / degraded）
+      failed: false,   // 上次加载失败 → 不再用旧数据覆盖错误状态行
+      seq: 0,          // 过期响应保护
+    };
+  },
+  computed: {
+    ready() { return !!this._scan; },
+    /** 是否扫到了任何存活页面（模板据此决定要不要显示「没读到数据」提示）。 */
+    hasDocs() { return this._all.length > 0; },
+    /** 每个系列：占用 / 空闲 / 区间合并 / 边界外清单 / 密度图分段（只算存活页面）。 */
+    seriesStats() {
+      const docs = this._all;
+      return SERIES_CONFIG.map((cfg) => {
+        const pre = escapeRe(cfg.prefix);
+        const hitRe = new RegExp("^" + pre + "-(\\d{" + cfg.width + "})$");
+        const looseRe = new RegExp("^" + pre + "-(\\d+)$");
+        const byNum = new Map();     // 编号 → [文档]（同一号多条 = 重复占号）
+        const outOfRange = [];       // 前缀命中但位数不符 / 数值越界
+        for (const d of docs) {
+          const fullname = String(d.fullname || "");
+          const hit = fullname.match(hitRe);
+          if (hit) {
+            const num = parseInt(hit[1], 10);
+            if (num < cfg.min) continue;   // 低于下限：配置外的保留号（如系列 I 的 001），不统计也不报异常
+            if (num > cfg.max) {
+              outOfRange.push({
+                key: "o-" + (d.id != null ? d.id : fullname), id: d.id,
+                label: String(num), title: d.title || "",   // 纯数字（与页面其它地方一致；页面名见「查看」链接）
+                reason: "数值 " + num + " 超出配置范围 " + cfg.min + " – " + cfg.max,
+              });
+              continue;
+            }
+            if (!byNum.has(num)) byNum.set(num, []);
+            byNum.get(num).push(d);
+            continue;
+          }
+          const loose = fullname.match(looseRe);
+          if (loose) {
+            outOfRange.push({
+              key: "o-" + (d.id != null ? d.id : fullname), id: d.id,
+              label: loose[1], title: d.title || "",   // 纯数字（位数不符的那个号本身）
+              reason: "编号位数不是 " + cfg.width + " 位，不计入占用",
+            });
+          }
+        }
+        const nums = [...byNum.keys()].sort((a, b) => a - b);
+        const dupNums = nums.filter((num) => byNum.get(num).length > 1);
+        // 占用 = 有存活页面的号；被摘除 / 已归档页面根本不在扫描结果里，它们占的号自然是空闲
+        const usedNums = nums;
+        const usedSet = new Set(usedNums);
+        const freeNums = [];
+        for (let n = cfg.min; n <= cfg.max; n++) if (!usedSet.has(n)) freeNums.push(n);
+        const segments = [];
+        for (let start = cfg.min; start <= cfg.max; start += SEGMENT) {
+          const end = Math.min(start + SEGMENT - 1, cfg.max);
+          let used = 0;
+          for (let n = start; n <= end; n++) if (usedSet.has(n)) used++;
+          segments.push({
+            label: start + "-" + end,   // 纯数字（不补零、不带前缀），与卡片标题的「2 - 999」同口径
+            used, free: (end - start + 1) - used,
+          });
+        }
+        const total = cfg.max - cfg.min + 1;
+        return {
+          id: cfg.id, label: cfg.label, prefix: cfg.prefix, width: cfg.width,
+          min: cfg.min, max: cfg.max, total,
+          used: usedNums.length,
+          free: freeNums.length,
+          percent: total ? Math.round((usedNums.length / total) * 1000) / 10 : 0,
+          dupNums,
+          freeRanges: mergeRanges(freeNums),
+          outOfRange,
+          segments,
+        };
+      });
+    },
+    /** 状态行文案（setStatus 渲染；模板 v-html → setStatus 里 esc 一次）。
+     *  只写固定合并说明、异常/降级提示与统计日（口径由各系列表自述，不重复报总页数）。 */
+    statusLine() {
+      const s = this._scan;
+      if (!s) return "加载中…";
+      const parts = [];
+      const outCount = this.seriesStats.reduce((n, x) => n + x.outOfRange.length, 0);
+      if (outCount) parts.push("编号范围外 / 位数不符 " + outCount + " 个（不计入占用，见各系列表）");
+      const dupCount = this.seriesStats.reduce((n, x) => n + x.dupNums.length, 0);
+      if (dupCount) parts.push("重复占号 " + dupCount + " 个（同号有多条记录，占用以存活页为准）");
+      if (this._plan && this._plan.degraded) {
+        parts.push("数据量较大：本次每批读取 " + this._plan.pageLimit + " 条");
+      }
+      if (!s.complete) parts.push("结果可能不完整：" + (s.note || "原因未明"));
+      parts.push("统计日 " + fmtDate(beijingToday()));
+      return "空闲编号按连续区间合并展示。" + parts.join(" · ");
+    },
+  },
+  methods: {
+    esc, fmtDate,
+    /** 状态行统一出口：模板用 v-html 渲染 → 一律 esc（文案含服务端错误正文）。 */
+    setStatus(text, kind) {
+      this.statusHtml = esc(text);
+      this.statusKind = kind;
+    },
+    /** 状态行刷新（数据到位时调用；加载中或已失败时不覆盖）。 */
+    refreshStatus() {
+      if (this.loading || this.failed || !this._scan) return;
+      // 未拉全 → error 样式（结果可能不完整，绝不能静默算窄）
+      this.setStatus(this.statusLine, this._scan.complete ? "" : "error");
+    },
+    /** 全库扫描（本页唯一请求来源；只拉存活页面）。 */
+    async load() {
+      if (!this.client) return;
+      if (this.loading) return;
+      const my = ++this.seq;              // 过期响应保护：旧结果不得覆盖新结果
+      this.loading = true;
+      this.setStatus("加载中…", "searching");
+      try {
+        const plan = planScanPageLimit(SCAN_FIELDS);   // 16k 预检（查询构造与降级梯度在 shared/api.js 内）
+        if (plan.over) {
+          this.failed = true;
+          this._scan = null;
+          this._all = [];
+          this.setStatus(overLimitMessage(plan.bytes), "error");
+          return;
+        }
+        const scan = await scanPages({
+          fields: SCAN_FIELDS,
+          pageLimit: plan.pageLimit,
+          maxRounds: SCAN_ROUNDS,
+        });
+        if (my !== this.seq) return;      // 已有更新的一次扫描 → 丢弃本次结果
+        this._plan = plan;
+        this._all = scan.docs;
+        this._scan = scan;
+        this.failed = false;
+      } catch (err) {
+        if (my !== this.seq) return;
+        this.failed = true;
+        this._scan = null;
+        this._all = [];
+        this.setStatus(localPreviewHint(errReason(err)), "error");
+      } finally {
+        if (my === this.seq) {
+          this.loading = false;
+          // 须先复位 loading 再刷状态行（refreshStatus 内有 loading 守卫）
+          this.refreshStatus();
+        }
+      }
+    },
+    /** 占用密度图（每 100 号一段；随数据 / 口径 / 主题变化重绘，均 0 请求）。 */
+    async renderCharts() {
+      const list = this.seriesStats;
+      if (!list.length) return;
+      const light = document.documentElement.getAttribute("data-theme") === "light";
+      const th = chartTheme(light);
+      for (const s of list) {
+        const el = document.getElementById("series-chart-" + s.id);
+        if (!el) continue;
+        await renderChart(el, {
+          backgroundColor: "transparent",
+          tooltip: { trigger: "axis", textStyle: { color: th.textColor } },
+          legend: { top: 0, textStyle: { color: th.textColor } },
+          grid: { left: 44, right: 12, top: 34, bottom: 30 },
+          xAxis: {
+            type: "category", data: s.segments.map((x) => x.label),
+            axisLabel: { color: th.textColor, fontSize: 10 },   // 习惯横排：不旋转（号段标签短，10 段放得下）
+          },
+          yAxis: {
+            type: "value", max: SEGMENT,
+            splitLine: { lineStyle: { color: th.borderColor } },
+            axisLabel: { color: th.textColor },
+          },
+          series: [
+            { name: "占用", type: "bar", stack: "号段", data: s.segments.map((x) => x.used), itemStyle: { color: th.accent } },
+            { name: "空闲", type: "bar", stack: "号段", data: s.segments.map((x) => x.free), itemStyle: { color: th.heatEmpty } },
+          ],
+        });
+      }
+      resizeAllCharts();
+    },
+  },
+  watch: {
+    /* 数据到位 → DOM 更新后重绘密度图（0 请求）。 */
+    seriesStats() { this.$nextTick(() => this.renderCharts()); },
+  },
+});
+
+const vm = app.mount("#page-app");
+
+(async function init() {
+  try {
+    const client = await loadClient();
+    vm.client = Vue.markRaw(client);
+    window.RPCShell.setClient(client);
+    // 主题切换 → 用缓存数据重绘图表（不重发请求）；窗口缩放 → 图表自适应
+    window.addEventListener("rpc:themechange", () => { vm.renderCharts(); });
+    window.addEventListener("resize", () => resizeAllCharts());
+    vm.load();
+  } catch (err) {
+    console.error("[series] 初始化失败：", err);
+    vm.setStatus("搜索功能加载失败，请刷新页面重试", "error");
+  }
+})();
+</script>
+</body>
+</html>

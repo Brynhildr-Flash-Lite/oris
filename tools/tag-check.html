@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>标签检查 - ORIS</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="stylesheet" href="/common.css">
+<style>
+  /* 标签检查私有样式（表格包裹层 / 黄条 / 工具条 / 状态行 / 过滤提示等共享类一律复用 common.css） */
+  .typo-cand { margin-right: 8px; font-size: 12px; color: var(--mid-fg); white-space: nowrap; }
+  .similarity { color: var(--muted); font-size: 12px; }
+  .untranslated-badge {
+    display: inline-block; font-size: 11px; color: var(--mid-fg);
+    background: var(--mid-bg); border-radius: 999px; padding: 0 7px; white-space: nowrap;
+  }
+  .untranslated-to { margin-left: 6px; font-size: 12px; white-space: nowrap; }
+  .cell-empty { color: var(--muted); }
+  .count-lower { color: var(--mid-fg); font-weight: 700; }
+</style>
+</head>
+<body data-page="tools-tag-check">
+<noscript>
+  <div class="nojs-alert">错误：本页面需要启用JavaScript才能使用（页面头带、导航与页脚均由脚本渲染）。请在浏览器中启用JavaScript后刷新本页。</div>
+</noscript>
+<script src="/vendor/vue.global.prod.js"></script>
+<script src="/shared/shell.js"></script>
+
+<div id="page-app" v-cloak>
+<main>
+  <div class="page-content">
+    <h1>标签检查</h1>
+
+    <!-- 清单过期黄条：officialTagsExpired() 为真才出现（写明摘录日期与有效期天数） -->
+    <div class="note-bar" v-if="expired">
+      官方标签清单摘录于 {{ fmtDate(OFFICIAL_TAGS.extractedAt) }}（来源
+      <a :href="OFFICIAL_TAGS.source" target="_blank" rel="noopener noreferrer">tagging-guide</a>），
+      距今已超过 {{ OFFICIAL_TAGS.expiresAfterDays }} 天有效期——清单可能落后于站点现状，
+      页面上的标签判定仅供参考，请以上面的指导页为准。
+      <!-- 维护说明（不对读者显示）：请重新摘录 shared/official-tags.js：按链接域名分两块（本维基 /system:page-tags/tag/ → tags，rpcauthority.wikidot.com → enOriginals），排除 div.page-tags 与带 # 的链接，URL 解码后整表替换，再刷新本页。 -->
+    </div>
+
+    <div class="section-status" :class="{ error: statusKind === 'error' }" v-html="statusHtml"></div>
+
+    <div class="toolbar">
+      <label>排序
+        <select v-model="sortKey" aria-label="排序方式">
+          <option value="count">按页面数</option>
+          <option value="name">按标签名</option>
+          <option value="similarity">按相似度（疑似拼错优先）</option>
+        </select>
+      </label>
+      <label>
+        <input type="checkbox" v-model="onlyTypo" aria-label="仅显示疑似拼错的标签"> 仅疑似拼错
+      </label>
+    </div>
+
+    <div class="page-table-wrap">
+      <table class="data-table fixed" style="min-width:640px">
+        <thead>
+          <tr>
+            <th style="width:30%">标签</th>
+            <th class="num" style="width:12%">页面数</th>
+            <th style="width:42%">疑似拼错候选</th>
+            <th style="width:16%">未翻译</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in displayRows" :key="row.tag">
+            <td>
+              <a :href="'/?tag=' + encodeURIComponent(row.tag)"
+                 :aria-label="'在站内按标签搜索：' + row.tag"
+                 @click="rememberTag(row.tag)">{{ row.tag }}</a>
+            </td>
+            <td class="num">
+              {{ row.count }}<span v-if="row.lowerBound" class="count-lower" title="该标签的页面数为下限">+</span>
+            </td>
+            <td>
+              <template v-if="row.candidates.length">
+                <span v-for="c in row.candidates.slice(0, 3)" :key="c.tag" class="typo-cand"
+                      :title="'官方清单里的相近标签 · 编辑距离 ' + c.dist">{{ c.tag }}<span class="similarity">（{{ c.dist }}）</span></span>
+                <span v-if="row.candidates.length > 3" class="similarity">等 {{ row.candidates.length }} 项</span>
+              </template>
+              <span v-else class="similarity">—</span>
+            </td>
+            <td>
+              <template v-if="row.untranslated">
+                <span class="untranslated-badge" title="页面用的是英文原文标签，应改用对应正式标签">未翻译</span>
+                <a class="untranslated-to" :href="'/?tag=' + encodeURIComponent(row.untranslated)"
+                   :title="'对应正式标签：' + row.untranslated"
+                   :aria-label="'在站内按正式标签搜索：' + row.untranslated"
+                   @click="rememberTag(row.untranslated)">→ {{ row.untranslated }}</a>
+              </template>
+              <span v-else class="similarity">—</span>
+            </td>
+          </tr>
+          <tr v-if="emptyText">
+            <td colspan="4" class="cell-empty">{{ emptyText }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</main>
+</div>
+
+<script type="module">
+/* ================================================================
+ * 标签检查（工具页；只读现有索引，零后端改动）
+ *
+ * 目标（站务用）：找出「非官方清单里的标签」「疑似拼错的标签」「用了英文原文没换正式标签的标签」。
+ *   ① 非指导标签：在用标签 ∉ official-tags.js 的**正式标签**清单（EN 原文同样落进这一列——
+ *      它也不是正式标签，只是 ③ 会额外告诉站务它对应哪个正式标签）；
+ *   ② 疑似拼错：候选仅取正式标签清单（避免非官方编号标签互指拼错，EN 原文亦不入候选池），
+ *      先做长度/首字符与多重集下界剪枝，通过后再算 editDistance ≤ 2；
+ *   ③ 未翻译：在用标签命中 enOriginals 的键时列出对应正式标签（不按纯 ASCII 武断判定）；
+ *   排序（页面数 / 标签名 / 相似度）+「仅疑似拼错」筛选（都是纯客户端，0 请求）。
+ *
+ * 数据来源与请求预算：
+ *   A. 在用标签全量由 shared/api.js 的 getTagFacetTotals() 提供：查询、
+ *      多轮补拉与完整性报告都在 api.js 内部完成；是否统计全、哪些标签的
+ *      页面数是下限，一律写进状态行——绝不静默算窄。
+ *      本页只消费该函数返回的领域对象（标签 → 页面数），不知道查询细节。
+ *   B. 判定、排序、筛选：纯客户端，0 请求。
+ *   C. 首屏 1 次查询（补拉多轮时逐轮请求体极小）；要看最新数据按 F5 重载页面；
+ *      排序 / 筛选 0 请求。
+ * ================================================================ */
+import {
+  loadClient, esc, fmtDate, errReason, localPreviewHint,
+} from "/shared/search.js";
+import { getTagFacetTotals } from "/shared/api.js";
+import { editDistance } from "/shared/tools.js";
+import { OFFICIAL_TAGS, officialTagsExpired } from "/shared/official-tags.js";
+
+/* ---------- 页面私有剪枝助手（判定始终以 shared/tools.js 的 editDistance 为准） ---------- */
+/** 字符升序串（按 UTF-16 码元，两端同一比较口径），供 bagWithin 做多重集比较。 */
+function sortChars(t) {
+  return t.split("").sort().join("");
+}
+
+/** 多重集差异下界预筛：Levenshtein ≤ k 要求「A 比 B 多出的字符数」≤ k 且反向亦然
+ *  （一次替换 / 插入 / 删除最多消掉一个多余字符），不满足者必然距离 > 2，可直接跳过距离计算。
+ *  纯码元比较、零内存分配——大标签量下（数百个同前缀标签落进同一个长度桶）这是
+ *  buildRows 不长时间卡住主线程的关键；预筛是**必要条件**，不会漏判，也不会改变结果。 */
+function bagWithin(sa, sb, k) {
+  let i = 0, j = 0, matched = 0;
+  while (i < sa.length && j < sb.length) {
+    const ca = sa.charCodeAt(i), cb = sb.charCodeAt(j);
+    if (ca === cb) { matched++; i++; j++; }
+    else if (ca < cb) { i++; if (i - matched > k) return false; }
+    else { j++; if (j - matched > k) return false; }
+  }
+  return sa.length - matched <= k && sb.length - matched <= k;
+}
+
+/** 同长度的快速精确判定：逐位差异位数 h ≤ 2 ⟹ 编辑距离恰为 h
+ *  （同长度下 d=1 只可能是单次替换，故 h=0/1/2 分别对应 d=0/1/2）。
+ *  返回 -1 表示逐位差异 > 2——同长度下这**不能**判定距离 > 2（整体位移型差异逐位全不同、
+ *  距离却可能只有 2），需回落到 bagWithin + editDistance。
+ *  编号系列标签（同一前缀 + 数字差异、长度相同）在海量标签下正是靠它避免逐对跑 DP。 */
+function sameLenDistance(a, b) {
+  let h = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (a.charCodeAt(i) !== b.charCodeAt(i)) { h++; if (h > 2) return -1; }
+  }
+  return h;
+}
+const app = Vue.createApp({
+  data() {
+    return {
+      OFFICIAL_TAGS,                       // 只读清单（黄条与页脚文案要用 extractedAt / count / source）
+      expired: officialTagsExpired(new Date()),
+      allTags: [],        // [{tag, count, lowerBound}]：在用标签全量（补拉取全后）
+      rows: [],           // 非指导标签行 [{tag, count, lowerBound, candidates, minDist, untranslated}]（untranslated = 对应正式标签名，非未翻译时为 ""）
+      sortKey: "count",   // count | name | similarity
+      onlyTypo: false,
+      loading: false,
+      statusHtml: "加载中…",
+      statusKind: "",
+      client: null,
+      _facet: null,       // getTagFacetTotals() 结果（rounds / complete / note / partial）
+      seq: 0,             // 过期响应保护计数器
+    };
+  },
+  computed: {
+    displayRows() {
+      const rows = this.onlyTypo ? this.rows.filter((r) => r.candidates.length) : this.rows;
+      // 复制后排序：不就地改 rows（computed 依赖它，就地排会污染下一次筛选）
+      return [...rows].sort((a, b) => this.compare(a, b));
+    },
+    typoCount() {
+      return this.rows.filter((r) => r.candidates.length).length;
+    },
+    untranslatedCount() {
+      return this.rows.filter((r) => r.untranslated).length;
+    },
+    emptyText() {
+      // 失败态不显示「没有数据」占位（否则把"服务不可用"误述成"无结果"）
+      if (this.loading || this.statusKind === "error") return "";
+      if (!this.allTags.length) {
+        return "没有取到任何在用标签（内容可能尚未收录，或存活页面均无标签）。";
+      }
+      if (!this.rows.length) {
+        return "在用标签 " + this.allTags.length + " 个全部命中官方清单——没有非指导标签。";
+      }
+      if (!this.displayRows.length) {
+        return "当前「仅疑似拼错」筛选下没有命中——取消勾选可查看全部 " + this.rows.length + " 个非指导标签。";
+      }
+      return "";
+    },
+  },
+  methods: {
+    esc, fmtDate,
+    setStatus(text, kind) {
+      // 模板用 v-html 渲染 → 一律转义（文案含服务端错误正文）
+      this.statusHtml = esc(text);
+      this.statusKind = kind;
+    },
+    rememberTag(tag) {
+      // 首页旧入口：?tag= + sessionStorage 兜底（与排行 / 统计 / 标签偏好同口径）
+      try { sessionStorage.setItem("rpc-search.tag", tag); } catch (_) {}
+    },
+    compare(a, b) {
+      if (this.sortKey === "name") return a.tag.localeCompare(b.tag, "zh-Hans-CN");
+      if (this.sortKey === "similarity") {
+        // 有候选的按最小编辑距离升序，无候选的沉底（99），其后一律页面数降序
+        const sa = a.candidates.length ? a.minDist : 99;
+        const sb = b.candidates.length ? b.minDist : 99;
+        if (sa !== sb) return sa - sb;
+        return b.count - a.count || a.tag.localeCompare(b.tag, "zh-Hans-CN");
+      }
+      return b.count - a.count || a.tag.localeCompare(b.tag, "zh-Hans-CN");
+    },
+    /** 状态行的「标签总数 + 是否统计全」段。 */
+    facetNote() {
+      const f = this._facet;
+      if (!f) return "";
+      let s = "在用标签 " + this.allTags.length + " 个"
+        + (f.complete ? "" : "（可能未统计全：" + (f.note || "原因未知") + "）");
+      if (f.partial && f.partial.length) {
+        s += "；其中 " + f.partial.length + " 个标签的页面数为下限（表中标「+」）";
+      }
+      return s;
+    },
+    resetResults() {
+      // 失败时连计数一并复位，避免旧计数与新错误横幅并存
+      this.allTags = [];
+      this.rows = [];
+      this._facet = null;
+    },
+    /** 由 facet 分布算出三列判定（纯客户端）。 */
+    buildRows(facet) {
+      const dist = facet.dist || {};
+      const partialSet = new Set(facet.partial || []);
+      const official = OFFICIAL_TAGS.tags;            // 正式标签（EN 原文不在其中）
+      const officialSet = new Set(official);
+      const enOriginals = OFFICIAL_TAGS.enOriginals || {};
+      const all = Object.keys(dist).map((tag) => ({
+        tag, count: dist[tag], lowerBound: partialSet.has(tag),
+      }));
+      this.allTags = all;
+      // 比对池只放正式标签：非官方标签之间不互指拼错——
+      // 否则编号相邻的两个标签（site-cn-005 / site-cn-006）会互相当成对方的拼写错误；
+      // EN 原文也不入池：它不是可用标签，拿它当候选等于给错建议。
+      // 索引按「首字符小写 + 长度」，每个标签只比长度差 ≤ 2 的同首字符项（第一层剪枝）。
+      const pool = new Map();
+      const pooled = new Set();
+      const addToPool = (t) => {
+        if (!t || pooled.has(t)) return;
+        pooled.add(t);
+        const key = t.charAt(0).toLowerCase() + "|" + t.length;
+        const entry = { tag: t, sorted: sortChars(t) };
+        const bucket = pool.get(key);
+        if (bucket) bucket.push(entry); else pool.set(key, [entry]);
+      };
+      official.forEach((t) => addToPool(t));
+      const rows = [];
+      for (const r of all) {
+        if (officialSet.has(r.tag)) continue;   // ① 正式标签 → 不是非指导标签
+        // ③ 未翻译：命中某条 EN 原文。映射的值取自正式链接，故 to === r.tag 只可能是
+        // 「中英同名」的标签——那种标签本身就在正式清单里，上一行已经跳过，这里只是防御。
+        // 已知是英文原文就不再猜拼写：一行只给一个结论。
+        const to = Object.hasOwn(enOriginals, r.tag) ? enOriginals[r.tag] : "";
+        if (to && to !== r.tag) {
+          rows.push({
+            tag: r.tag,
+            count: r.count,
+            lowerBound: r.lowerBound,
+            candidates: [],
+            minDist: 99,
+            untranslated: to,
+          });
+          continue;
+        }
+        const head = r.tag.charAt(0).toLowerCase();
+        const mine = sortChars(r.tag);
+        const cands = [];
+        for (let len = r.tag.length - 2; len <= r.tag.length + 2; len++) {
+          const bucket = pool.get(head + "|" + len);
+          if (!bucket) continue;
+          for (const e of bucket) {
+            if (e.tag === r.tag) continue;
+            let d = e.tag.length === r.tag.length ? sameLenDistance(r.tag, e.tag) : -1;
+            if (d < 0) {
+              if (!bagWithin(mine, e.sorted, 2)) continue;   // 第二层剪枝（必要条件，见上方说明）
+              d = editDistance(r.tag, e.tag);                // 权威距离判定仍走 shared/tools.js
+            }
+            if (d <= 2) cands.push({ tag: e.tag, dist: d });
+          }
+        }
+        cands.sort((a, b) => a.dist - b.dist
+          || a.tag.localeCompare(b.tag, "zh-Hans-CN"));   // 距离近的在前，同距离按标签名
+        rows.push({
+          tag: r.tag,
+          count: r.count,
+          lowerBound: r.lowerBound,
+          candidates: cands,
+          minDist: cands.length ? cands[0].dist : 99,
+          untranslated: "",                  // ③ 只认 enOriginals：纯 ASCII 不再算未翻译
+        });
+      }
+      this.rows = rows;
+    },
+    async loadAll() {
+      if (!this.client) return;
+      if (this.loading) return;
+      const my = ++this.seq;
+      this.loading = true;
+      this.expired = officialTagsExpired(new Date());
+      this.setStatus("加载中…", "searching");
+      try {
+        const facet = await getTagFacetTotals();
+        if (my !== this.seq) return;   // 过期响应：丢弃，不覆盖新结果
+        this._facet = facet;
+        this.buildRows(facet);
+        const head = this.facetNote() + " · 非指导标签 " + this.rows.length
+          + " 个 · 疑似拼错 " + this.typoCount + " 个 · 未翻译 " + this.untranslatedCount + " 个";   // 这两个是 computed（取值，不加括号）
+        if (facet.complete) {
+          this.setStatus(head, "");
+        } else {
+          // 未取全也要出结果，但必须在状态行如实说明（绝不静默算窄）
+          this.setStatus(head + " · 判定基于已取到的标签，可能遗漏", "error");
+        }
+      } catch (err) {
+        if (my !== this.seq) return;
+        console.error("[tag-check] 标签补拉失败：", err);
+        this.resetResults();
+        this.setStatus(localPreviewHint(errReason(err)), "error");
+      } finally {
+        if (my === this.seq) {
+          this.loading = false;
+        }
+      }
+    },
+  },
+});
+
+const vm = app.mount("#page-app");
+
+(async function init() {
+  try {
+    const client = await loadClient();
+    vm.client = Vue.markRaw(client);
+    window.RPCShell.setClient(client);
+    vm.loadAll();
+  } catch (err) {
+    console.error("[tag-check] 初始化失败：", err);
+    vm.setStatus("搜索功能加载失败，请刷新页面重试", "error");
+  }
+})();
+</script>
+</body>
+</html>

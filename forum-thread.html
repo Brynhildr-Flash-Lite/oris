@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>主题讨论 - ORIS</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="stylesheet" href="/common.css">
+<style>
+  /* 帖文楼私有样式；共享样式见 common.css */
+  .thread-head {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 18px 22px;
+    margin-bottom: 18px;
+  }
+  .thread-head h1 { border-bottom: none; }   /* 卡片内标题：只去掉页级下划线，字号 / 配色走 common.css */
+  .thread-head h1 a { color: inherit; text-decoration: none; }
+  .thread-head .desc { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+  .thread-head .meta { font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .thread-head .meta a { color: var(--accent-bright); text-decoration: none; }
+  .thread-head .meta a:hover { text-decoration: underline; }
+
+  /* 帖文树：每层缩进 26px；回复楼（子帖）左侧 2px 细线 */
+  .post-row {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 12px 16px;
+    margin-bottom: 10px;
+  }
+  .post-row.is-op { border-left: 3px solid var(--accent-bright); }
+  .post-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; font-size: 13px; margin-bottom: 6px; }
+  .post-title { font-weight: 700; color: var(--heading); font-size: 14px; }
+  /* 帖文作者 / 相关页面按钮：采用站内统一链接样式（常态无下划线，悬浮变白 + 下划线） */
+  .post-author {
+    font-family: inherit; font-size: 13px; color: var(--accent-bright);
+    background: transparent; border: none; padding: 0; cursor: pointer;
+  }
+  .post-author:hover { color: #fff; text-decoration: underline; }
+  .related-btn {
+    font-family: inherit; font-size: 13px; color: var(--accent-bright);
+    background: transparent; border: none; padding: 0; cursor: pointer;
+  }
+  .related-btn:hover { color: #fff; text-decoration: underline; }
+  .post-time { color: var(--muted); font-size: 12px; }
+  .post-content {
+    font-size: 13px; line-height: 1.7; color: var(--text);
+    white-space: pre-wrap; word-break: break-word;
+  }
+  .post-edited { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .post-permalink { font-size: 12px; color: var(--muted); text-decoration: none; }
+  .post-permalink:hover { color: var(--accent-bright); }
+
+  .guide { text-align: center; padding: 48px 16px; color: var(--muted); }
+  .guide a { color: var(--accent-bright); }
+</style>
+</head>
+<body data-page="thread">
+<noscript>
+  <div class="nojs-alert">错误：本页面需要启用JavaScript才能使用（页面头带、导航与页脚均由脚本渲染）。请在浏览器中启用JavaScript后刷新本页。</div>
+</noscript>
+<script src="/vendor/vue.global.prod.js"></script>
+<script src="/shared/shell.js"></script>
+
+<div id="page-app" v-cloak>
+<main>
+  <div class="page-content">
+    <div v-if="!tid" class="guide">
+      <p>未指定主题。请从<a href="/?type=thread">讨论</a>页选择一个主题进入，或直接访问 <code>/forum-thread.html?tid=主题id</code>。</p>
+    </div>
+    <template v-else>
+      <div class="section-status" :class="{ error: statusKind === 'error' }">
+        <span v-if="loading" class="spinner" aria-hidden="true"></span><span v-html="statusHtml"></span>
+      </div>
+      <div class="thread-head" v-if="thread">
+        <h1><a :href="'/forum-thread.html?tid=' + encodeURIComponent(tid)">{{ thread.title || '(无标题)' }}</a></h1>
+        <p class="desc" v-if="thread.description">{{ thread.description }}</p>
+        <div class="meta">
+          <span v-if="thread.category_id">分类 {{ categoryName(thread.category_id) }}</span>
+          <span v-if="thread.author">作者 <a :href="thread.created_by_id ? ('/user.html?id=' + encodeURIComponent(thread.created_by_id)) : ('/?type=thread&author=' + encodeURIComponent(thread.author))">{{ thread.author }}</a></span>
+          <span v-if="thread.post_count != null">{{ thread.post_count }} 帖</span>
+          <span v-if="thread.created_at">创建于 {{ fmtDate(thread.created_at) }}</span>
+          <button v-if="thread.related_page" type="button" class="related-btn" @click="openRelatedPage(thread.related_page)">相关页面：{{ thread.related_page }}</button>
+          <a :href="safeExternalUrl(thread.url) || ('https://rpc-wiki-cn.wikidot.com/forum/t-' + encodeURIComponent(tid) + '/')" target="_blank" rel="noopener noreferrer">原帖 ›</a>
+        </div>
+      </div>
+      <div v-for="row in rows" :key="row.post.id" class="post-row" :class="{ 'is-op': row.isOp }" :style="{ marginLeft: row.depth * 26 + 'px' }">
+        <div class="post-head">
+          <span class="post-title">{{ row.post.title || '回复' }}</span>
+          <button type="button" class="post-author" title="按此作者筛选帖文" @click="filterAuthor(row.post)">{{ row.post.author || '匿名' }}</button>
+          <span class="post-time" v-if="row.post.created_at">{{ fmtDate(row.post.created_at) }}</span>
+          <a class="post-permalink" :href="'#post-' + row.post.id" :id="'post-' + row.post.id">#{{ row.post.id }}</a>
+        </div>
+        <div class="post-content">{{ row.post.content }}</div>
+        <div class="post-edited" v-if="row.post.edited_at">
+          最后编辑于 {{ fmtDate(row.post.edited_at) }}<template v-if="row.post.edited_by"> · {{ row.post.edited_by }}</template>
+        </div>
+      </div>
+      <div v-if="!rows.length && !loading" class="section-status">该主题暂无帖文</div>
+    </template>
+  </div>
+</main>
+</div>
+
+<script type="module">
+/* ================================================================
+ * 帖文楼（forum-thread.html?tid=…，无构建 Vue 化）
+ * - 一次业务查询 getThreadDetail(threadId)：主题头 + 首批帖文；
+ *   超长楼按 offset 续拉（一次 1000 条，防御性写分批循环）——
+ *   索引名 / 过滤 / 排序都收在 shared/api.js；
+ * - 客户端建树：无 parent_id = 主楼/顶层（老数据顶层归主楼）；parent_id=X
+ *   挂 X 下递归展平为带 depth 的列表（缩进渲染，避免递归组件）；
+ * - 作者可点 → /?type=post&user_id=；正文保留换行（white-space:pre-wrap）；
+ * - 无 tid 显示引导态。
+ * ================================================================ */
+import {
+  loadClient, esc, fmtDate, errReason, localPreviewHint, categoryName,
+  missingIndexesOf, safeExternalUrl,
+} from "/shared/search.js";
+import { getThreadDetail, getThreadPosts, getPageByFullname } from "/shared/api.js";
+
+const app = Vue.createApp({
+  data() {
+    const tid = new URLSearchParams(location.search).get("tid") || "";
+    return {
+      tid,
+      thread: null,
+      rows: [],
+      loading: false,
+      statusHtml: tid ? "加载中…" : "",
+      statusKind: "",
+      client: null,
+      seq: 0,
+    };
+  },
+  methods: {
+    esc, fmtDate, categoryName, safeExternalUrl,
+    setStatus(text, kind) {
+      this.statusHtml = esc(text);   // 一律转义：模板用 v-html 渲染，错误分支含用户输入/服务端正文
+      this.statusKind = kind;
+    },
+    filterAuthor(post) {
+      // 有 user_id 优先跳用户档案页；无 id 退回按名字筛选
+      if (post.user_id != null) {
+        window.location.href = "/user.html?id=" + encodeURIComponent(post.user_id);
+      } else if (post.author) {
+        window.location.href = "/?type=post&author=" + encodeURIComponent(post.author);
+      }
+    },
+    async openRelatedPage(fullname) {
+      // 相关页面 → 本站分析页：related_page 存页面全名，经 rpc 索引 fullname 过滤
+      // 解析 pageId；解析失败（如索引未同步）→ 回退外链打开源站页面
+      if (!fullname || !this.client) return;
+      try {
+        const hit = await getPageByFullname(fullname);
+        if (hit && hit.id != null) {
+          window.location.href = "/page.html?id=" + encodeURIComponent(hit.id);
+          return;
+        }
+      } catch (err) { /* 回退外链 */ }
+      window.open("https://rpc-wiki-cn.wikidot.com/" + encodeURIComponent(fullname), "_blank", "noopener,noreferrer");
+    },
+    /** 建树：返回展平列表 [{post, depth, isOp}]（主楼在最前）。 */
+    buildRows(posts, opId) {
+      const byId = new Map();
+      posts.forEach((p) => byId.set(String(p.id), p));
+      const children = new Map();
+      const roots = [];
+      posts.forEach((p) => {
+        const pid = p.parent_id != null ? String(p.parent_id) : null;
+        if (!pid) {
+          // 无 parent_id：主楼（id==opId）或老数据顶层回复（归主楼）
+          roots.push(p);
+        } else if (pid === String(opId) || byId.has(pid)) {
+          if (!children.has(pid)) children.set(pid, []);
+          children.get(pid).push(p);
+        } else {
+          roots.push(p); // 父帖不在本批（防御）：按顶层渲染
+        }
+      });
+      // 主楼排最前
+      roots.sort((a, b) => {
+        if (opId != null) {
+          const ao = String(a.id) === String(opId) ? 0 : 1;
+          const bo = String(b.id) === String(opId) ? 0 : 1;
+          if (ao !== bo) return ao - bo;
+        }
+        return String(a.id).localeCompare(String(b.id), undefined, { numeric: true });
+      });
+      const out = [];
+      const visited = new Set();
+      const walk = (p, depth) => {
+        const id = String(p.id);
+        if (visited.has(id) || depth > 50) return; // 环/异常深度防御
+        visited.add(id);
+        out.push({ post: p, depth, isOp: opId != null && id === String(opId) });
+        (children.get(id) || []).forEach((c) => walk(c, depth + 1));
+      };
+      roots.forEach((r) => walk(r, 0));
+      // 未被挂载的孤儿帖兜底渲染（父帖在前批、本批缺失等）
+      posts.forEach((p) => {
+        if (!visited.has(String(p.id))) out.push({ post: p, depth: 0, isOp: false });
+      });
+      return out;
+    },
+    async load() {
+      if (!this.tid || !this.client) return;
+      const mySeq = ++this.seq;
+      this.loading = true;
+      this.setStatus("加载中…", "searching");
+      try {
+        // 主题头 + 首批帖文（防御性分批拉全：一次 1000 条，全站最大帖数远小于单批）
+        const detail = await getThreadDetail(this.tid);
+        if (mySeq !== this.seq) return;
+        if (!detail.thread) {
+          this.setStatus("主题 " + this.tid + " 不存在（或已被删除）", "error");
+          return;
+        }
+        const thread = detail.thread;
+        this.thread = thread;
+        let posts = detail.posts;
+        let total = detail.total;
+        let offset = posts.length;
+        while (offset < total) {
+          // 防御性分批：正常数据远小于 1000，此循环实际不触发
+          const more = await getThreadPosts(this.tid, offset);
+          const hits = more.posts;
+          if (!hits.length) break;
+          posts = posts.concat(hits);
+          offset += hits.length;
+          if (hits.length < 1000) break; // 防御：避免无限循环
+        }
+        this.rows = this.buildRows(posts, thread.op_post_id);
+        const missing = thread.post_count != null && posts.length < thread.post_count
+          ? "（注意：拉到 " + posts.length + " 帖，主题标注 " + thread.post_count + " 帖，可能有帖文被删除）" : "";
+        this.setStatus("共 " + posts.length + " 帖" + missing, "");
+      } catch (err) {
+        if (mySeq !== this.seq) return;
+        const missing = missingIndexesOf(err);
+        if (missing.size) {
+          this.setStatus("讨论内容尚未收录，稍后重试", "error");
+        } else {
+          this.setStatus(localPreviewHint(errReason(err)), "error");
+        }
+      } finally {
+        if (mySeq === this.seq) this.loading = false;
+      }
+    },
+  },
+});
+
+const vm = app.mount("#page-app");
+
+(async function init() {
+  try {
+    const client = await loadClient();
+    vm.client = Vue.markRaw(client);
+    window.RPCShell.setClient(client);
+    vm.load();
+  } catch (err) {
+    console.error("[forum-thread] 初始化失败：", err);
+    vm.setStatus("搜索功能加载失败，请刷新页面重试", "error");
+  }
+})();
+</script>
+</body>
+</html>
