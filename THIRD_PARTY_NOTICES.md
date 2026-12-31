@@ -21,5 +21,5 @@ ECharts的 Apache License 2.0全文见本仓库 `LICENSE`；`vendor/echarts.min.
 ## 三、源自外部的图片
 - 竞赛底图 `assets/contests/2026akicon.jpg`、`assets/contests/return-to-pasta-creepy-contest.jpg`、`queenmaker-event.png`：对应竞赛页（`2026akicon`、`return-to-pasta-creepy-contest`、`queenmaker-event`）的题头图／内联背景。
 - `2026akicon.jpg`源自 https://pixabay.com/photos/watch-dorsay-paris-time-of-day-502194 ，授权协议为CC0。
-- `return-to-pasta-creepy-contest.jpg`源自 ttps://pixabay.com/zh/photos/thames-london-river-uk-city-541456 ，授权协议为CC0。
+- `return-to-pasta-creepy-contest.jpg`源自 https://pixabay.com/zh/photos/thames-london-river-uk-city-541456 ，授权协议为CC0。
 - `queenmaker-event.png`属于公有领域。
