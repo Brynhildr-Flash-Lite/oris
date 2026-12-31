@@ -41,4 +41,4 @@
 - **原创前端代码**（HTML、CSS与 JavaScript等原创部分）适用**Apache License 2.0**，全文见 [`LICENSE`](LICENSE)。
 - 除另有说明外，**文案、数据文字、图片与视觉素材**（含源自RPC管理局中文分部维基的竞赛文案、官方标签清单、站点图标等）适用 **CC BY-SA 3.0**，详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)；使用或转载时请署名原站及原作者并以相同方式共享。
 - 第三方依赖（Vue、ECharts、Meilisearch等）适用各自许可证。
-本项目是社区只读检索前端，不代表RPC管理局中文分部维基、原站或原作者立场。数据与内容来源：https://rpc-wiki-cn.wikidot.com。
+本项目是社区只读检索前端，不代表RPC管理局中文分部维基、原站或原作者立场。数据与内容来源：https://rpc-wiki-cn.wikidot.com 。

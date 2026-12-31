@@ -14,8 +14,12 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 
 ECharts的 Apache License 2.0全文见本仓库 `LICENSE`；`vendor/echarts.min.js` 内嵌组件的版权/许可声明保留在原文件注释中。
 ## 二、源自维基的文本、数据与视觉素材（CC BY-SA 3.0）
-除另有说明外，本仓库的文案、数据文字、图片与视觉素材按CC BY-SA 3.0共享（https://creativecommons.org/licenses/by-sa/3.0/deed.zh-hans）。其中源自RPC管理局中文分部维基（https://rpc-wiki-cn.wikidot.com）的部分，版权归原站各原作者。`shared/contests.js`、`shared/official-tags.js` 等文件内源自维基的文本与数据按CC BY-SA 3.0授权；这些文件中的原创程序代码仍适用Apache License 2.0。
+除另有说明外，本仓库的文案、数据文字、图片与视觉素材按CC BY-SA 3.0共享（ https://creativecommons.org/licenses/by-sa/3.0/deed.zh-hans ）。其中源自RPC管理局中文分部维基（ https://rpc-wiki-cn.wikidot.com ）的部分，版权归原站各原作者。`shared/contests.js`、`shared/official-tags.js` 等文件内源自维基的文本与数据按CC BY-SA 3.0授权；这些文件中的原创程序代码仍适用Apache License 2.0。
 - `shared/contests.js`：竞赛文案与赛程数据，来源为上述维基的竞赛归档页与7个竞赛页（`2026akicon`、`halloween-contest-2025`、`return-to-pasta-creepy-contest`、`queenmaker-event`、`autumn-contest-2019`、`2019-contest-1`、`logo-contest-2019`）。
-- `shared/official-tags.js`：官方标签清单，来源https://rpc-wiki-cn.wikidot.com/tagging-guide（目前版本为2026-12-28摘录）。
+- `shared/official-tags.js`：官方标签清单，来源 https://rpc-wiki-cn.wikidot.com/tagging-guide （目前版本为2026-12-28摘录）。
 - 站点视觉素材：`favicon.png`、`header-logo.png`、`light-off.svg`、`light-on.svg`（站点图标与主题切换图）。
-- 竞赛底图 `assets/contests/2026akicon.jpg`、`assets/contests/return-to-pasta-creepy-contest.jpg`、`queenmaker-event.png`：对应竞赛页（`2026akicon`、`return-to-pasta-creepy-contest`、`queenmaker-event`）的题头图／内联背景。其中`queenmaker-event.png`为例外：它属于公有领域。
+## 三、源自外部的图片
+- 竞赛底图 `assets/contests/2026akicon.jpg`、`assets/contests/return-to-pasta-creepy-contest.jpg`、`queenmaker-event.png`：对应竞赛页（`2026akicon`、`return-to-pasta-creepy-contest`、`queenmaker-event`）的题头图／内联背景。
+- `2026akicon.jpg`源自 https://pixabay.com/photos/watch-dorsay-paris-time-of-day-502194 ，授权协议为CC0。
+- `return-to-pasta-creepy-contest.jpg`源自 https://pixabay.com/zh/photos/thames-london-river-uk-city-541456 ，授权协议为CC0。
+- `queenmaker-event.png`属于公有领域。
